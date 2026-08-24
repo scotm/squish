@@ -6,6 +6,46 @@ import sys
 from pathlib import Path
 
 SKIP_SUFFIX = ".av1.mkv"
+REQUIRED_FFMPEG_ENCODERS = ("libsvtav1", "libopus")
+
+
+def ffmpeg_encoders(ffmpeg: str) -> set[str]:
+    result = subprocess.run(
+        [ffmpeg, "-hide_banner", "-encoders"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    encoders: set[str] = set()
+    for line in result.stdout.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[0][0] in "VAS":
+            encoders.add(parts[1])
+    return encoders
+
+
+def missing_ffmpeg_encoders(
+    ffmpeg: str, required: tuple[str, ...] = REQUIRED_FFMPEG_ENCODERS
+) -> list[str]:
+    return [name for name in required if name not in ffmpeg_encoders(ffmpeg)]
+
+
+def ensure_ffmpeg_ready() -> None:
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg or not shutil.which("ffprobe"):
+        sys.exit("ffmpeg and ffprobe must be installed")
+
+    try:
+        missing = missing_ffmpeg_encoders(ffmpeg)
+    except subprocess.CalledProcessError:
+        sys.exit("failed to query ffmpeg encoders")
+
+    if missing:
+        names = ", ".join(missing)
+        sys.exit(
+            f"ffmpeg is missing required encoders: {names}\n"
+            "Install an ffmpeg build with libsvtav1 and libopus enabled."
+        )
 
 
 def probe_audio_channels(path: Path) -> list[int]:
@@ -187,11 +227,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
+    ensure_ffmpeg_ready()
     root = args.directory.resolve()
     sources = find_sources(root)
-
-    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
-        sys.exit("ffmpeg and ffprobe must be installed")
 
     failures = []
     for src in sources:

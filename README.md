@@ -9,6 +9,8 @@ Replaces a basic ffmpeg one-liner with smarter defaults and safer batch behaviou
 - Python 3.12+
 - `ffmpeg` and `ffprobe` on `PATH`, with `libsvtav1` and `libopus` enabled
 
+`squish` checks for both encoders at startup and exits early if either is missing.
+
 ## Install
 
 ```bash

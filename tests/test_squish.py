@@ -3,7 +3,61 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from squish import audio_bitrate_kbps, build_command, find_sources, skip_reason, validate_output
+import subprocess
+
+from squish import (
+    audio_bitrate_kbps,
+    build_command,
+    ensure_ffmpeg_ready,
+    ffmpeg_encoders,
+    find_sources,
+    missing_ffmpeg_encoders,
+    skip_reason,
+    validate_output,
+)
+
+
+class FfmpegEncoderTests(unittest.TestCase):
+    def test_parses_encoder_names(self) -> None:
+        output = "\n".join(
+            [
+                "Encoders:",
+                " V..... libsvtav1            SVT-AV1 encoder (codec av1)",
+                " A....D libopus              libopus Opus (codec opus)",
+                " V..... libx264              libx264 H.264 (codec h264)",
+            ]
+        )
+        with patch(
+            "squish.subprocess.run",
+            return_value=subprocess.CompletedProcess([], 0, stdout=output, stderr=""),
+        ):
+            self.assertEqual(
+                ffmpeg_encoders("ffmpeg"), {"libsvtav1", "libopus", "libx264"}
+            )
+
+    def test_missing_encoders(self) -> None:
+        with patch("squish.ffmpeg_encoders", return_value={"libopus"}):
+            self.assertEqual(missing_ffmpeg_encoders("ffmpeg"), ["libsvtav1"])
+
+    @patch("squish.shutil.which", side_effect=lambda name: name)
+    @patch("squish.missing_ffmpeg_encoders", return_value=[])
+    def test_ensure_ffmpeg_ready_passes(self, _missing: object, _which: object) -> None:
+        ensure_ffmpeg_ready()
+
+    @patch("squish.shutil.which", return_value=None)
+    def test_ensure_ffmpeg_ready_requires_binaries(self, _which: object) -> None:
+        with self.assertRaises(SystemExit) as ctx:
+            ensure_ffmpeg_ready()
+        self.assertIn("ffmpeg and ffprobe must be installed", str(ctx.exception))
+
+    @patch("squish.shutil.which", side_effect=lambda name: name)
+    @patch("squish.missing_ffmpeg_encoders", return_value=["libsvtav1"])
+    def test_ensure_ffmpeg_ready_requires_encoders(
+        self, _missing: object, _which: object
+    ) -> None:
+        with self.assertRaises(SystemExit) as ctx:
+            ensure_ffmpeg_ready()
+        self.assertIn("missing required encoders: libsvtav1", str(ctx.exception))
 
 
 class AudioBitrateTests(unittest.TestCase):
