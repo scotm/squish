@@ -117,7 +117,12 @@ def main(argv: list[str] | None = None) -> None:
         if dst.exists():
             print(f"skipping (exists): {dst}")
             continue
-        cmd = build_command(src, dst, preset=args.preset, crf=args.crf, kbps_per_channel=True)
+        try:
+            cmd = build_command(src, dst, preset=args.preset, crf=args.crf, kbps_per_channel=True)
+        except subprocess.CalledProcessError:
+            print(f"FAILED (probe): {src}", file=sys.stderr)
+            failures.append(src)
+            continue
         if args.dry_run:
             print(" ".join(cmd))
             continue
