@@ -3,7 +3,7 @@ name = "squish"
 version = "0.1.0"
 description = "Batch-recompress MKV files to AV1 with stream preservation"
 readme = "README.md"
-requires-python = ">=3.14"
+requires-python = ">=3.12"
 dependencies = []
 
 [project.scripts]
