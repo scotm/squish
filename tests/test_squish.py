@@ -104,6 +104,19 @@ class BuildCommandTests(unittest.TestCase):
         cmd = build_command(Path("movie.mkv"), Path("movie.av1.mkv"), preset=6, crf=30)
         self.assertEqual(cmd[1], "-n")
 
+    @patch("squish.probe_audio_channels", return_value=[6])
+    def test_surround_normalizes_channel_layout(self, _mock_probe: object) -> None:
+        cmd = build_command(Path("movie.mkv"), Path("movie.av1.mkv"), preset=6, crf=30)
+        self.assertIn("-af", cmd)
+        self.assertIn("aformat=channel_layouts=5.1", cmd)
+        self.assertIn("168k", cmd)
+
+    @patch("squish.probe_audio_channels", return_value=[2, 6])
+    def test_multitrack_surround_filter_is_per_stream(self, _mock_probe: object) -> None:
+        cmd = build_command(Path("movie.mkv"), Path("movie.av1.mkv"), preset=6, crf=30)
+        self.assertNotIn("-af", cmd)
+        self.assertEqual(cmd[cmd.index("-filter:a:1") + 1], "aformat=channel_layouts=5.1")
+
 
 class SkipReasonTests(unittest.TestCase):
     def test_skips_existing_output(self) -> None:

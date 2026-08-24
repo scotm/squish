@@ -150,6 +150,30 @@ def audio_bitrate_kbps(channels: int) -> int:
     return max(96, round(channels * 28))
 
 
+def opus_channel_layout(channels: int) -> str | None:
+    if channels <= 2:
+        return None
+    if channels <= 6:
+        return "5.1"
+    return "7.1"
+
+
+def append_audio_encoding_options(cmd: list[str], channels_list: list[int]) -> None:
+    if len(channels_list) == 1:
+        channels = channels_list[0]
+        cmd += ["-b:a", f"{audio_bitrate_kbps(channels)}k"]
+        layout = opus_channel_layout(channels)
+        if layout:
+            cmd += ["-af", f"aformat=channel_layouts={layout}"]
+        return
+
+    for index, channels in enumerate(channels_list):
+        cmd += [f"-b:a:{index}", f"{audio_bitrate_kbps(channels)}k"]
+        layout = opus_channel_layout(channels)
+        if layout:
+            cmd += [f"-filter:a:{index}", f"aformat=channel_layouts={layout}"]
+
+
 def build_command(
     src: Path, dst: Path, *, preset: int, crf: int, overwrite: bool = False
 ) -> list[str]:
@@ -174,13 +198,7 @@ def build_command(
         "libopus",
     ]
     channels_list = probe_audio_channels(src)
-    if len(channels_list) == 1:
-        kbps = audio_bitrate_kbps(channels_list[0])
-        cmd += ["-b:a", f"{kbps}k"]
-    elif channels_list:
-        for index, channels in enumerate(channels_list):
-            kbps = audio_bitrate_kbps(channels)
-            cmd += [f"-b:a:{index}", f"{kbps}k"]
+    append_audio_encoding_options(cmd, channels_list)
     cmd += ["-c:s", "copy", "-c:t", "copy", "-c:d", "copy", str(dst)]
     return cmd
 

@@ -42,6 +42,8 @@ Existing outputs and sources already encoded as AV1 are skipped unless `--force`
 | Stereo bitrate | `80k` | |
 | Surround bitrate | `max(96, channels × 28)k` | e.g. 5.1 → `168k` |
 
+Surround audio is normalized to standard `5.1`/`7.1` layouts before Opus encoding, so layouts like `5.1(side)` from E-AC3 sources work correctly.
+
 Subtitles, attachments, chapters, metadata, and data streams are copied without re-encoding.
 
 After each encode, the output is checked for a non-empty AV1 video stream and a duration within 2 seconds of the source. Invalid outputs are deleted.
