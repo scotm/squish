@@ -1,18 +1,54 @@
+"""Batch-recompress MKV files to AV1 with ffmpeg."""
+
+from __future__ import annotations
+
 import argparse
 import json
 import shutil
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Final, Literal
+
+type FfmpegEncoder = Literal["libsvtav1", "libopus"]
+type SkipReason = Literal["exists", "already av1"]
+type OpusChannelLayout = Literal["5.1", "7.1"]
+type StaleStatisticsKey = Literal[
+    "BPS", "DURATION", "NUMBER_OF_FRAMES", "NUMBER_OF_BYTES"
+]
 
 SKIP_SUFFIX = ".av1.mkv"
-REQUIRED_FFMPEG_ENCODERS = ("libsvtav1", "libopus")
-STALE_STATISTICS_KEYS = frozenset(
+REQUIRED_FFMPEG_ENCODERS: Final[tuple[FfmpegEncoder, ...]] = (
+    "libsvtav1",
+    "libopus",
+)
+STALE_STATISTICS_KEYS: Final[frozenset[StaleStatisticsKey]] = frozenset(
     {"BPS", "DURATION", "NUMBER_OF_FRAMES", "NUMBER_OF_BYTES"}
 )
 
 
+@dataclass(frozen=True, slots=True)
+class SquishArgs:
+    directory: Path
+    preset: int
+    crf: int
+    force: bool
+    dry_run: bool
+
+
 def ffmpeg_encoders(ffmpeg: str) -> set[str]:
+    """Return encoder names reported by ``ffmpeg -encoders``.
+
+    Args:
+        ffmpeg: Path to the ffmpeg executable.
+
+    Returns:
+        Set of encoder names (e.g. ``libsvtav1``, ``libopus``).
+
+    Raises:
+        subprocess.CalledProcessError: If ffmpeg exits with a non-zero status.
+    """
     result = subprocess.run(
         [ffmpeg, "-hide_banner", "-encoders"],
         capture_output=True,
@@ -28,12 +64,25 @@ def ffmpeg_encoders(ffmpeg: str) -> set[str]:
 
 
 def missing_ffmpeg_encoders(
-    ffmpeg: str, required: tuple[str, ...] = REQUIRED_FFMPEG_ENCODERS
-) -> list[str]:
+    ffmpeg: str, required: tuple[FfmpegEncoder, ...] = REQUIRED_FFMPEG_ENCODERS
+) -> list[FfmpegEncoder]:
+    """Return required encoders that are absent from the given ffmpeg build.
+
+    Args:
+        ffmpeg: Path to the ffmpeg executable.
+        required: Encoder names that must be present.
+
+    Returns:
+        Names of required encoders not found in ``ffmpeg -encoders`` output.
+    """
     return [name for name in required if name not in ffmpeg_encoders(ffmpeg)]
 
 
 def ensure_ffmpeg_ready() -> None:
+    """Verify ffmpeg/ffprobe exist and expose the encoders squish needs.
+
+    Exits with a message on stderr if binaries or encoders are missing.
+    """
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg or not shutil.which("ffprobe"):
         sys.exit("ffmpeg and ffprobe must be installed")
@@ -52,6 +101,18 @@ def ensure_ffmpeg_ready() -> None:
 
 
 def probe_audio_channels(path: Path) -> list[int]:
+    """Return the channel count for each audio stream in *path*.
+
+    Args:
+        path: Media file to probe.
+
+    Returns:
+        Channel counts in stream order; defaults to ``2`` when ffprobe omits
+        the field.
+
+    Raises:
+        subprocess.CalledProcessError: If ffprobe fails.
+    """
     result = subprocess.run(
         [
             "ffprobe",
@@ -74,6 +135,18 @@ def probe_audio_channels(path: Path) -> list[int]:
 
 
 def probe_video_codec(path: Path) -> str | None:
+    """Return the codec name of the first video stream in *path*.
+
+    Args:
+        path: Media file to probe.
+
+    Returns:
+        Codec name (e.g. ``av1``, ``hevc``), or ``None`` if no video stream
+        exists.
+
+    Raises:
+        subprocess.CalledProcessError: If ffprobe fails.
+    """
     result = subprocess.run(
         [
             "ffprobe",
@@ -98,6 +171,17 @@ def probe_video_codec(path: Path) -> str | None:
 
 
 def probe_duration(path: Path) -> float | None:
+    """Return the container duration of *path* in seconds.
+
+    Args:
+        path: Media file to probe.
+
+    Returns:
+        Duration in seconds, or ``None`` when ffprobe does not report one.
+
+    Raises:
+        subprocess.CalledProcessError: If ffprobe fails.
+    """
     result = subprocess.run(
         [
             "ffprobe",
@@ -120,6 +204,18 @@ def probe_duration(path: Path) -> float | None:
 
 
 def validate_output(src: Path, dst: Path, *, duration_tolerance: float = 2.0) -> bool:
+    """Check that an encoded output looks usable.
+
+    Args:
+        src: Original source file (used for duration comparison).
+        dst: Encoded output file to validate.
+        duration_tolerance: Maximum allowed absolute duration difference in
+            seconds between *src* and *dst*.
+
+    Returns:
+        ``True`` when *dst* is a non-empty AV1 file whose duration matches
+        *src* within *duration_tolerance*; ``False`` otherwise.
+    """
     if not dst.is_file() or dst.stat().st_size == 0:
         return False
     try:
@@ -135,7 +231,20 @@ def validate_output(src: Path, dst: Path, *, duration_tolerance: float = 2.0) ->
     return True
 
 
-def skip_reason(src: Path, dst: Path, *, force: bool) -> str | None:
+def skip_reason(src: Path, dst: Path, *, force: bool) -> SkipReason | None:
+    """Return why *src* should be skipped, or ``None`` to encode it.
+
+    Args:
+        src: Source MKV file.
+        dst: Expected output path (``*.av1.mkv``).
+        force: When ``True``, skip checks for existing output and AV1 source.
+
+    Returns:
+        ``"exists"`` if *dst* already exists, ``"already av1"`` if *src* is
+        already AV1, or ``None`` if encoding should proceed. Probe failures
+        when checking the source codec return ``None`` so the encode can
+        surface the error.
+    """
     if not force:
         if dst.exists():
             return "exists"
@@ -148,12 +257,14 @@ def skip_reason(src: Path, dst: Path, *, force: bool) -> str | None:
 
 
 def audio_bitrate_kbps(channels: int) -> int:
+    """Return the Opus target bitrate in kbps for *channels*."""
     if channels <= 2:
         return 80
     return max(96, round(channels * 28))
 
 
-def opus_channel_layout(channels: int) -> str | None:
+def opus_channel_layout(channels: int) -> OpusChannelLayout | None:
+    """Return a standard Opus channel layout name, or ``None`` for stereo."""
     if channels <= 2:
         return None
     if channels <= 6:
@@ -162,6 +273,16 @@ def opus_channel_layout(channels: int) -> str | None:
 
 
 def append_audio_encoding_options(cmd: list[str], channels_list: list[int]) -> None:
+    """Append per-stream Opus bitrate and layout filters to an ffmpeg command.
+
+    Mutates *cmd* in place. Single-track sources use global ``-b:a`` and
+    ``-af`` options; multi-track sources use indexed ``-b:a:N`` and
+    ``-filter:a:N`` options.
+
+    Args:
+        cmd: ffmpeg argument list under construction.
+        channels_list: Channel count for each audio stream in the source.
+    """
     if len(channels_list) == 1:
         channels = channels_list[0]
         cmd += ["-b:a", f"{audio_bitrate_kbps(channels)}k"]
@@ -178,6 +299,7 @@ def append_audio_encoding_options(cmd: list[str], channels_list: list[int]) -> N
 
 
 def is_stale_statistics_key(key: str) -> bool:
+    """Return whether *key* is an mkvmerge statistics tag to strip on re-encode."""
     if key in STALE_STATISTICS_KEYS:
         return True
     for base in STALE_STATISTICS_KEYS:
@@ -187,6 +309,20 @@ def is_stale_statistics_key(key: str) -> bool:
 
 
 def stale_metadata_strip_args(src: Path) -> list[str]:
+    """Build ffmpeg ``-metadata`` arguments that clear stale statistics tags.
+
+    mkvmerge statistics tags describe the original streams and become incorrect
+    after re-encoding. Useful tags such as title and language are left intact.
+
+    Args:
+        src: Source file to inspect with ffprobe.
+
+    Returns:
+        Flat list of ``-metadata`` / ``-metadata:s:N`` argument pairs.
+
+    Raises:
+        subprocess.CalledProcessError: If ffprobe fails.
+    """
     result = subprocess.run(
         [
             "ffprobe",
@@ -224,6 +360,25 @@ def stale_metadata_strip_args(src: Path) -> list[str]:
 def build_command(
     src: Path, dst: Path, *, preset: int, crf: int, overwrite: bool = False
 ) -> list[str]:
+    """Assemble the ffmpeg command to re-encode *src* to AV1/Opus at *dst*.
+
+    Maps all streams, copies subtitles/attachments/data, preserves chapters
+    and metadata, and strips stale statistics tags from the source.
+
+    Args:
+        src: Input MKV file.
+        dst: Output path for the re-encoded file.
+        preset: SVT-AV1 preset (lower is slower).
+        crf: SVT-AV1 constant rate factor.
+        overwrite: When ``True``, pass ``-y`` instead of ``-n``.
+
+    Returns:
+        Complete ffmpeg argument list.
+
+    Raises:
+        subprocess.CalledProcessError: If probing audio channels or metadata
+            fails.
+    """
     cmd = [
         "ffmpeg",
         "-y" if overwrite else "-n",
@@ -252,6 +407,16 @@ def build_command(
 
 
 def find_sources(root: Path) -> list[Path]:
+    """Recursively find MKV files to encode under *root*.
+
+    Skips files whose names already end with ``.av1.mkv`` (existing outputs).
+
+    Args:
+        root: Directory to search.
+
+    Returns:
+        Sorted list of source ``*.mkv`` paths.
+    """
     sources = []
     for path in root.rglob("*"):
         if path.suffix.lower() == ".mkv" and not path.name.lower().endswith(SKIP_SUFFIX):
@@ -260,6 +425,17 @@ def find_sources(root: Path) -> list[Path]:
 
 
 def squish_file(src: Path, dst: Path, cmd: list[str]) -> bool:
+    """Run ffmpeg for *src* and validate the resulting *dst*.
+
+    Args:
+        src: Source file (for logging and validation).
+        dst: Expected output path.
+        cmd: ffmpeg command from :func:`build_command`.
+
+    Returns:
+        ``True`` on successful encode and validation; ``False`` otherwise.
+        Partial or invalid outputs are removed.
+    """
     print(f"encoding: {src}")
     result = subprocess.run(cmd)
     if result.returncode != 0:
@@ -273,7 +449,8 @@ def squish_file(src: Path, dst: Path, cmd: list[str]) -> bool:
     return True
 
 
-def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+def parse_args(argv: list[str] | None = None) -> SquishArgs:
+    """Parse command-line arguments for the squish CLI."""
     parser = argparse.ArgumentParser(prog="squish", description="Recompress videos to AV1.")
     parser.add_argument("directory", nargs="?", default=".", type=Path)
     parser.add_argument("--preset", type=int, default=6, help="SVT-AV1 preset (default 6)")
@@ -288,10 +465,26 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Print the ffmpeg commands instead of running them",
     )
-    return parser.parse_args(argv)
+    namespace = parser.parse_args(argv)
+    return SquishArgs(
+        directory=namespace.directory,
+        preset=namespace.preset,
+        crf=namespace.crf,
+        force=namespace.force,
+        dry_run=namespace.dry_run,
+    )
 
 
 def main(argv: list[str] | None = None) -> None:
+    """Entry point: encode all eligible MKV files under the target directory.
+
+    Args:
+        argv: Argument vector; defaults to ``sys.argv[1:]`` when ``None``.
+
+    Raises:
+        SystemExit: With status ``1`` if any file failed to probe, encode, or
+            validate.
+    """
     args = parse_args(argv)
     ensure_ffmpeg_ready()
     root = args.directory.resolve()
@@ -302,7 +495,11 @@ def main(argv: list[str] | None = None) -> None:
         dst = src.with_name(src.stem + ".av1.mkv")
         reason = skip_reason(src, dst, force=args.force)
         if reason:
-            print(f"skipping ({reason}): {src if reason == 'already av1' else dst}")
+            match reason:
+                case "exists":
+                    print(f"skipping ({reason}): {dst}")
+                case "already av1":
+                    print(f"skipping ({reason}): {src}")
             continue
         try:
             cmd = build_command(
