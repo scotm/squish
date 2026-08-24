@@ -5,7 +5,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-AUDIO_SUFFIXES = [".mkv"]
 SKIP_SUFFIX = ".av1.mkv"
 
 
@@ -37,9 +36,7 @@ def audio_bitrate_kbps(channels: int) -> int:
     return max(96, round(channels * 28))
 
 
-def build_command(
-    src: Path, dst: Path, *, preset: int, crf: int, kbps_per_channel: bool
-) -> list[str]:
+def build_command(src: Path, dst: Path, *, preset: int, crf: int) -> list[str]:
     cmd = [
         "ffmpeg",
         "-n",
@@ -118,7 +115,7 @@ def main(argv: list[str] | None = None) -> None:
             print(f"skipping (exists): {dst}")
             continue
         try:
-            cmd = build_command(src, dst, preset=args.preset, crf=args.crf, kbps_per_channel=True)
+            cmd = build_command(src, dst, preset=args.preset, crf=args.crf)
         except subprocess.CalledProcessError:
             print(f"FAILED (probe): {src}", file=sys.stderr)
             failures.append(src)
