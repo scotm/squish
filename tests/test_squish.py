@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from squish import audio_bitrate_kbps, build_command, find_sources
+from squish import audio_bitrate_kbps, build_command, find_sources, skip_reason
 
 
 class AudioBitrateTests(unittest.TestCase):
@@ -49,6 +49,46 @@ class BuildCommandTests(unittest.TestCase):
     def test_default_uses_n_flag(self, _mock_probe: object) -> None:
         cmd = build_command(Path("movie.mkv"), Path("movie.av1.mkv"), preset=6, crf=30)
         self.assertEqual(cmd[1], "-n")
+
+
+class SkipReasonTests(unittest.TestCase):
+    def test_skips_existing_output(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "movie.mkv"
+            dst = root / "movie.av1.mkv"
+            src.touch()
+            dst.touch()
+
+            self.assertEqual(skip_reason(src, dst, force=False), "exists")
+
+    def test_force_ignores_existing_output(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "movie.mkv"
+            dst = root / "movie.av1.mkv"
+            src.touch()
+            dst.touch()
+
+            self.assertIsNone(skip_reason(src, dst, force=True))
+
+    @patch("squish.probe_video_codec", return_value="av1")
+    def test_skips_av1_sources(self, _mock_probe: object) -> None:
+        src = Path("movie.mkv")
+        dst = Path("movie.av1.mkv")
+        self.assertEqual(skip_reason(src, dst, force=False), "already av1")
+
+    @patch("squish.probe_video_codec", return_value="av1")
+    def test_force_reencodes_av1_sources(self, _mock_probe: object) -> None:
+        src = Path("movie.mkv")
+        dst = Path("movie.av1.mkv")
+        self.assertIsNone(skip_reason(src, dst, force=True))
+
+    @patch("squish.probe_video_codec", return_value="hevc")
+    def test_encodes_non_av1_sources(self, _mock_probe: object) -> None:
+        src = Path("movie.mkv")
+        dst = Path("movie.av1.mkv")
+        self.assertIsNone(skip_reason(src, dst, force=False))
 
 
 class FindSourcesTests(unittest.TestCase):

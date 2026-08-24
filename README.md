@@ -27,7 +27,7 @@ squish --force /path/to/videos
 
 `squish` walks the given directory recursively, finds `*.mkv` files (skipping existing `*.av1.mkv` outputs), and writes `movie.mkv` → `movie.av1.mkv`.
 
-Existing outputs are skipped unless `--force` is passed. Encodes run one file at a time — SVT-AV1 already saturates available CPU cores.
+Existing outputs and sources already encoded as AV1 are skipped unless `--force` is passed. Encodes run one file at a time — SVT-AV1 already saturates available CPU cores.
 
 ## Defaults
 

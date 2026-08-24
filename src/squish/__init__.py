@@ -30,6 +30,42 @@ def probe_audio_channels(path: Path) -> list[int]:
     return [s.get("channels", 2) for s in streams]
 
 
+def probe_video_codec(path: Path) -> str | None:
+    result = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=codec_name",
+            "-of",
+            "json",
+            str(path),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    streams = json.loads(result.stdout).get("streams", [])
+    if not streams:
+        return None
+    return streams[0].get("codec_name")
+
+
+def skip_reason(src: Path, dst: Path, *, force: bool) -> str | None:
+    if not force:
+        if dst.exists():
+            return "exists"
+        try:
+            if probe_video_codec(src) == "av1":
+                return "already av1"
+        except subprocess.CalledProcessError:
+            return None
+    return None
+
+
 def audio_bitrate_kbps(channels: int) -> int:
     if channels <= 2:
         return 80
@@ -118,8 +154,9 @@ def main(argv: list[str] | None = None) -> None:
     failures = []
     for src in sources:
         dst = src.with_name(src.stem + ".av1.mkv")
-        if dst.exists() and not args.force:
-            print(f"skipping (exists): {dst}")
+        reason = skip_reason(src, dst, force=args.force)
+        if reason:
+            print(f"skipping ({reason}): {src if reason == 'already av1' else dst}")
             continue
         try:
             cmd = build_command(
