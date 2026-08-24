@@ -38,6 +38,18 @@ class BuildCommandTests(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("-c:t") + 1], "copy")
         self.assertEqual(cmd[cmd.index("-c:d") + 1], "copy")
 
+    @patch("squish.probe_audio_channels", return_value=[2])
+    def test_overwrite_uses_y_flag(self, _mock_probe: object) -> None:
+        cmd = build_command(
+            Path("movie.mkv"), Path("movie.av1.mkv"), preset=6, crf=30, overwrite=True
+        )
+        self.assertEqual(cmd[1], "-y")
+
+    @patch("squish.probe_audio_channels", return_value=[2])
+    def test_default_uses_n_flag(self, _mock_probe: object) -> None:
+        cmd = build_command(Path("movie.mkv"), Path("movie.av1.mkv"), preset=6, crf=30)
+        self.assertEqual(cmd[1], "-n")
+
 
 class FindSourcesTests(unittest.TestCase):
     def test_finds_mkv_and_skips_av1_outputs(self) -> None:

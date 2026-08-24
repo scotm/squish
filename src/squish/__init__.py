@@ -36,10 +36,12 @@ def audio_bitrate_kbps(channels: int) -> int:
     return max(96, round(channels * 28))
 
 
-def build_command(src: Path, dst: Path, *, preset: int, crf: int) -> list[str]:
+def build_command(
+    src: Path, dst: Path, *, preset: int, crf: int, overwrite: bool = False
+) -> list[str]:
     cmd = [
         "ffmpeg",
-        "-n",
+        "-y" if overwrite else "-n",
         "-i",
         str(src),
         "-map",
@@ -93,6 +95,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--preset", type=int, default=6, help="SVT-AV1 preset (default 6)")
     parser.add_argument("--crf", type=int, default=30, help="SVT-AV1 CRF (default 30)")
     parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Re-encode even when the output file already exists",
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="Print the ffmpeg commands instead of running them",
@@ -111,11 +118,13 @@ def main(argv: list[str] | None = None) -> None:
     failures = []
     for src in sources:
         dst = src.with_name(src.stem + ".av1.mkv")
-        if dst.exists():
+        if dst.exists() and not args.force:
             print(f"skipping (exists): {dst}")
             continue
         try:
-            cmd = build_command(src, dst, preset=args.preset, crf=args.crf)
+            cmd = build_command(
+                src, dst, preset=args.preset, crf=args.crf, overwrite=args.force
+            )
         except subprocess.CalledProcessError:
             print(f"FAILED (probe): {src}", file=sys.stderr)
             failures.append(src)
