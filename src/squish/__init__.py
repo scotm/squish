@@ -68,7 +68,7 @@ def build_command(
         for index, channels in enumerate(channels_list):
             kbps = audio_bitrate_kbps(channels)
             cmd += [f"-b:a:{index}", f"{kbps}k"]
-    cmd += ["-c:s", "copy", "-c:t", "copy", str(dst)]
+    cmd += ["-c:s", "copy", "-c:t", "copy", "-c:d", "copy", str(dst)]
     return cmd
 
 
