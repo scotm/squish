@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from squish import audio_bitrate_kbps, build_command, find_sources, skip_reason
+from squish import audio_bitrate_kbps, build_command, find_sources, skip_reason, validate_output
 
 
 class AudioBitrateTests(unittest.TestCase):
@@ -89,6 +89,64 @@ class SkipReasonTests(unittest.TestCase):
         src = Path("movie.mkv")
         dst = Path("movie.av1.mkv")
         self.assertIsNone(skip_reason(src, dst, force=False))
+
+
+class ValidateOutputTests(unittest.TestCase):
+    def test_rejects_missing_output(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "movie.mkv"
+            dst = root / "movie.av1.mkv"
+            src.touch()
+            self.assertFalse(validate_output(src, dst))
+
+    def test_rejects_empty_output(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "movie.mkv"
+            dst = root / "movie.av1.mkv"
+            src.touch()
+            dst.touch()
+            self.assertFalse(validate_output(src, dst))
+
+    @patch("squish.probe_duration", side_effect=[3600.0, 3600.0])
+    @patch("squish.probe_video_codec", return_value="av1")
+    def test_accepts_valid_output(
+        self, _mock_codec: object, _mock_duration: object
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "movie.mkv"
+            dst = root / "movie.av1.mkv"
+            src.write_bytes(b"x")
+            dst.write_bytes(b"x")
+            self.assertTrue(validate_output(src, dst))
+
+    @patch("squish.probe_duration", side_effect=[3600.0, 3600.0])
+    @patch("squish.probe_video_codec", return_value="hevc")
+    def test_rejects_non_av1_output(
+        self, _mock_codec: object, _mock_duration: object
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "movie.mkv"
+            dst = root / "movie.av1.mkv"
+            src.write_bytes(b"x")
+            dst.write_bytes(b"x")
+            self.assertFalse(validate_output(src, dst))
+
+    @patch("squish.probe_duration", side_effect=[3600.0, 100.0])
+    @patch("squish.probe_video_codec", return_value="av1")
+    def test_rejects_duration_mismatch(
+        self, _mock_codec: object, _mock_duration: object
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "movie.mkv"
+            dst = root / "movie.av1.mkv"
+            src.write_bytes(b"x")
+            dst.write_bytes(b"x")
+            self.assertFalse(validate_output(src, dst))
 
 
 class FindSourcesTests(unittest.TestCase):

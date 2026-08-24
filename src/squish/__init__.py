@@ -54,6 +54,44 @@ def probe_video_codec(path: Path) -> str | None:
     return streams[0].get("codec_name")
 
 
+def probe_duration(path: Path) -> float | None:
+    result = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "json",
+            str(path),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    duration = json.loads(result.stdout).get("format", {}).get("duration")
+    if duration is None:
+        return None
+    return float(duration)
+
+
+def validate_output(src: Path, dst: Path, *, duration_tolerance: float = 2.0) -> bool:
+    if not dst.is_file() or dst.stat().st_size == 0:
+        return False
+    try:
+        if probe_video_codec(dst) != "av1":
+            return False
+        src_duration = probe_duration(src)
+        dst_duration = probe_duration(dst)
+        if src_duration is not None and dst_duration is not None:
+            if abs(src_duration - dst_duration) > duration_tolerance:
+                return False
+    except (subprocess.CalledProcessError, ValueError, json.JSONDecodeError):
+        return False
+    return True
+
+
 def skip_reason(src: Path, dst: Path, *, force: bool) -> str | None:
     if not force:
         if dst.exists():
@@ -120,6 +158,10 @@ def squish_file(src: Path, dst: Path, cmd: list[str]) -> bool:
     result = subprocess.run(cmd)
     if result.returncode != 0:
         print(f"FAILED ({result.returncode}): {src}", file=sys.stderr)
+        dst.unlink(missing_ok=True)
+        return False
+    if not validate_output(src, dst):
+        print(f"FAILED (validation): {src}", file=sys.stderr)
         dst.unlink(missing_ok=True)
         return False
     return True

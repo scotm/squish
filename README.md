@@ -42,6 +42,8 @@ Existing outputs and sources already encoded as AV1 are skipped unless `--force`
 
 Subtitles, attachments, chapters, metadata, and data streams are copied without re-encoding.
 
+After each encode, the output is checked for a non-empty AV1 video stream and a duration within 2 seconds of the source. Invalid outputs are deleted.
+
 ## Exit status
 
-Exits `1` if any file failed to probe or encode; successful files are left on disk.
+Exits `1` if any file failed to probe, encode, or validate; successful files are left on disk.
