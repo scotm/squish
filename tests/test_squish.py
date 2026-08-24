@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import json
 import subprocess
 
 from squish import (
@@ -11,8 +12,10 @@ from squish import (
     ensure_ffmpeg_ready,
     ffmpeg_encoders,
     find_sources,
+    is_stale_statistics_key,
     missing_ffmpeg_encoders,
     skip_reason,
+    stale_metadata_strip_args,
     validate_output,
 )
 
@@ -72,6 +75,11 @@ class AudioBitrateTests(unittest.TestCase):
 
 
 class BuildCommandTests(unittest.TestCase):
+    def setUp(self) -> None:
+        patcher = patch("squish.stale_metadata_strip_args", return_value=[])
+        self.addCleanup(patcher.stop)
+        patcher.start()
+
     @patch("squish.probe_audio_channels", return_value=[2])
     def test_single_stereo_track(self, _mock_probe: object) -> None:
         cmd = build_command(Path("movie.mkv"), Path("movie.av1.mkv"), preset=6, crf=30)
@@ -116,6 +124,53 @@ class BuildCommandTests(unittest.TestCase):
         cmd = build_command(Path("movie.mkv"), Path("movie.av1.mkv"), preset=6, crf=30)
         self.assertNotIn("-af", cmd)
         self.assertEqual(cmd[cmd.index("-filter:a:1") + 1], "aformat=channel_layouts=5.1")
+
+
+class StaleMetadataTests(unittest.TestCase):
+    def test_detects_mkvmerge_statistics_keys(self) -> None:
+        self.assertTrue(is_stale_statistics_key("BPS-eng"))
+        self.assertTrue(is_stale_statistics_key("NUMBER_OF_BYTES"))
+        self.assertTrue(is_stale_statistics_key("_STATISTICS_TAGS-eng"))
+        self.assertFalse(is_stale_statistics_key("title"))
+        self.assertFalse(is_stale_statistics_key("ENCODER"))
+
+    @patch("squish.probe_audio_channels", return_value=[2])
+    @patch(
+        "squish.stale_metadata_strip_args",
+        return_value=["-metadata:s:0", "BPS-eng=", "-metadata:s:1", "DURATION-eng="],
+    )
+    def test_build_command_includes_strip_args(
+        self, _strip: object, _audio: object
+    ) -> None:
+        cmd = build_command(Path("movie.mkv"), Path("movie.av1.mkv"), preset=6, crf=30)
+        self.assertEqual(cmd[cmd.index("-metadata:s:0") + 1], "BPS-eng=")
+        self.assertEqual(cmd[cmd.index("-metadata:s:1") + 1], "DURATION-eng=")
+
+    def test_stale_metadata_strip_args_from_probe(self) -> None:
+        payload = {
+            "format": {"tags": {"_STATISTICS_TAGS-eng": "BPS DURATION"}},
+            "streams": [
+                {"index": 0, "tags": {"BPS-eng": "4500000", "title": "Video"}},
+                {"index": 2, "tags": {"NUMBER_OF_FRAMES-eng": "1000"}},
+            ],
+        }
+        with patch(
+            "squish.subprocess.run",
+            return_value=subprocess.CompletedProcess(
+                [], 0, stdout=json.dumps(payload), stderr=""
+            ),
+        ):
+            self.assertEqual(
+                stale_metadata_strip_args(Path("movie.mkv")),
+                [
+                    "-metadata",
+                    "_STATISTICS_TAGS-eng=",
+                    "-metadata:s:0",
+                    "BPS-eng=",
+                    "-metadata:s:2",
+                    "NUMBER_OF_FRAMES-eng=",
+                ],
+            )
 
 
 class SkipReasonTests(unittest.TestCase):

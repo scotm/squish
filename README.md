@@ -44,6 +44,8 @@ Existing outputs and sources already encoded as AV1 are skipped unless `--force`
 
 Surround audio is normalized to standard `5.1`/`7.1` layouts before Opus encoding, so layouts like `5.1(side)` from E-AC3 sources work correctly.
 
+mkvmerge statistics tags copied from the source (`BPS`, `DURATION`, `NUMBER_OF_FRAMES`, `NUMBER_OF_BYTES`, and related `_STATISTICS_*` fields) are stripped from the output, since they describe the original streams rather than the re-encoded file. Useful tags such as language and title are preserved.
+
 Subtitles, attachments, chapters, metadata, and data streams are copied without re-encoding.
 
 After each encode, the output is checked for a non-empty AV1 video stream and a duration within 2 seconds of the source. Invalid outputs are deleted.

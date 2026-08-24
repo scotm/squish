@@ -7,6 +7,9 @@ from pathlib import Path
 
 SKIP_SUFFIX = ".av1.mkv"
 REQUIRED_FFMPEG_ENCODERS = ("libsvtav1", "libopus")
+STALE_STATISTICS_KEYS = frozenset(
+    {"BPS", "DURATION", "NUMBER_OF_FRAMES", "NUMBER_OF_BYTES"}
+)
 
 
 def ffmpeg_encoders(ffmpeg: str) -> set[str]:
@@ -174,6 +177,50 @@ def append_audio_encoding_options(cmd: list[str], channels_list: list[int]) -> N
             cmd += [f"-filter:a:{index}", f"aformat=channel_layouts={layout}"]
 
 
+def is_stale_statistics_key(key: str) -> bool:
+    if key in STALE_STATISTICS_KEYS:
+        return True
+    for base in STALE_STATISTICS_KEYS:
+        if key.startswith(f"{base}-"):
+            return True
+    return key.startswith("_STATISTICS_")
+
+
+def stale_metadata_strip_args(src: Path) -> list[str]:
+    result = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
+            "format=tags:stream=index,tags",
+            "-of",
+            "json",
+            str(src),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    payload = json.loads(result.stdout)
+    args: list[str] = []
+
+    format_tags = payload.get("format", {}).get("tags") or {}
+    for key in sorted(k for k in format_tags if is_stale_statistics_key(k)):
+        args += ["-metadata", f"{key}="]
+
+    for stream in payload.get("streams", []):
+        tags = stream.get("tags") or {}
+        stale = sorted(k for k in tags if is_stale_statistics_key(k))
+        if not stale:
+            continue
+        index = stream["index"]
+        for key in stale:
+            args += [f"-metadata:s:{index}", f"{key}="]
+
+    return args
+
+
 def build_command(
     src: Path, dst: Path, *, preset: int, crf: int, overwrite: bool = False
 ) -> list[str]:
@@ -199,6 +246,7 @@ def build_command(
     ]
     channels_list = probe_audio_channels(src)
     append_audio_encoding_options(cmd, channels_list)
+    cmd += stale_metadata_strip_args(src)
     cmd += ["-c:s", "copy", "-c:t", "copy", "-c:d", "copy", str(dst)]
     return cmd
 
