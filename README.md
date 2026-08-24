@@ -1,0 +1,46 @@
+# squish
+
+Batch-recompress MKV files to AV1, preserving chapters, metadata, subtitles, attachments, and data streams.
+
+Replaces a basic ffmpeg one-liner with smarter defaults and safer batch behaviour.
+
+## Requirements
+
+- Python 3.12+
+- `ffmpeg` and `ffprobe` on `PATH`, with `libsvtav1` and `libopus` enabled
+
+## Install
+
+```bash
+uv tool install .
+# or: pip install .
+```
+
+## Usage
+
+```bash
+squish /path/to/videos
+squish --dry-run .
+squish --preset 2 --crf 30 /media/movies
+```
+
+`squish` walks the given directory recursively, finds `*.mkv` files (skipping existing `*.av1.mkv` outputs), and writes `movie.mkv` → `movie.av1.mkv`.
+
+Existing outputs are skipped. Encodes run one file at a time — SVT-AV1 already saturates available CPU cores.
+
+## Defaults
+
+| Setting | Default | Notes |
+|---------|---------|-------|
+| Video codec | `libsvtav1` | |
+| Preset | `6` | Lower is slower and usually better quality at the same CRF |
+| CRF | `30` | |
+| Audio codec | `libopus` | |
+| Stereo bitrate | `80k` | |
+| Surround bitrate | `max(96, channels × 28)k` | e.g. 5.1 → `168k` |
+
+Subtitles, attachments, chapters, metadata, and data streams are copied without re-encoding.
+
+## Exit status
+
+Exits `1` if any file failed to probe or encode; successful files are left on disk.
