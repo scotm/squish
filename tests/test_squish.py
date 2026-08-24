@@ -7,6 +7,8 @@ import json
 import subprocess
 
 from squish import (
+    DEFAULT_CRF,
+    DEFAULT_PRESET,
     audio_bitrate_kbps,
     build_command,
     ensure_ffmpeg_ready,
@@ -14,6 +16,7 @@ from squish import (
     find_sources,
     is_stale_statistics_key,
     missing_ffmpeg_encoders,
+    parse_args,
     skip_reason,
     stale_metadata_strip_args,
     validate_output,
@@ -61,6 +64,13 @@ class FfmpegEncoderTests(unittest.TestCase):
         with self.assertRaises(SystemExit) as ctx:
             ensure_ffmpeg_ready()
         self.assertIn("missing required encoders: libsvtav1", str(ctx.exception))
+
+
+class ParseArgsTests(unittest.TestCase):
+    def test_default_preset_and_crf(self) -> None:
+        args = parse_args([])
+        self.assertEqual(args.preset, DEFAULT_PRESET)
+        self.assertEqual(args.crf, DEFAULT_CRF)
 
 
 class AudioBitrateTests(unittest.TestCase):

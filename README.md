@@ -23,7 +23,7 @@ uv tool install .
 ```bash
 squish /path/to/videos
 squish --dry-run .
-squish --preset 2 --crf 30 /media/movies
+squish --preset 6 /media/movies
 squish --force /path/to/videos
 ```
 
@@ -36,7 +36,7 @@ Existing outputs and sources already encoded as AV1 are skipped unless `--force`
 | Setting | Default | Notes |
 |---------|---------|-------|
 | Video codec | `libsvtav1` | |
-| Preset | `6` | Lower is slower and usually better quality at the same CRF |
+| Preset | `2` | Lower is slower and usually more efficient at the same CRF |
 | CRF | `30` | |
 | Audio codec | `libopus` | |
 | Stereo bitrate | `80k` | |

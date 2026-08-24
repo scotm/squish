@@ -26,6 +26,8 @@ REQUIRED_FFMPEG_ENCODERS: Final[tuple[FfmpegEncoder, ...]] = (
 STALE_STATISTICS_KEYS: Final[frozenset[StaleStatisticsKey]] = frozenset(
     {"BPS", "DURATION", "NUMBER_OF_FRAMES", "NUMBER_OF_BYTES"}
 )
+DEFAULT_PRESET: Final[int] = 2
+DEFAULT_CRF: Final[int] = 30
 
 
 @dataclass(frozen=True, slots=True)
@@ -453,8 +455,18 @@ def parse_args(argv: list[str] | None = None) -> SquishArgs:
     """Parse command-line arguments for the squish CLI."""
     parser = argparse.ArgumentParser(prog="squish", description="Recompress videos to AV1.")
     parser.add_argument("directory", nargs="?", default=".", type=Path)
-    parser.add_argument("--preset", type=int, default=6, help="SVT-AV1 preset (default 6)")
-    parser.add_argument("--crf", type=int, default=30, help="SVT-AV1 CRF (default 30)")
+    parser.add_argument(
+        "--preset",
+        type=int,
+        default=DEFAULT_PRESET,
+        help=f"SVT-AV1 preset (default {DEFAULT_PRESET})",
+    )
+    parser.add_argument(
+        "--crf",
+        type=int,
+        default=DEFAULT_CRF,
+        help=f"SVT-AV1 CRF (default {DEFAULT_CRF})",
+    )
     parser.add_argument(
         "--force",
         action="store_true",
