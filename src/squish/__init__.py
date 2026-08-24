@@ -60,7 +60,7 @@ def build_command(
         "-c:a",
         "libopus",
     ]
-    channels_list = sorted(set(probe_audio_channels(src)), reverse=True)
+    channels_list = probe_audio_channels(src)
     if len(channels_list) == 1:
         kbps = audio_bitrate_kbps(channels_list[0])
         cmd += ["-b:a", f"{kbps}k"]
