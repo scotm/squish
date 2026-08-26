@@ -99,6 +99,42 @@ class DryRunTests(unittest.TestCase):
         self.assertEqual(shlex.split(rendered), command)
 
 
+class SkipPrintTests(unittest.TestCase):
+    @patch("squish.ensure_ffmpeg_ready")
+    @patch("squish.skip_reason", return_value="no video")
+    @patch("squish.find_sources")
+    def test_prints_no_video_skip(
+        self,
+        find_sources_mock: MagicMock,
+        _skip_reason_mock: MagicMock,
+        _ensure_ffmpeg_ready_mock: MagicMock,
+    ) -> None:
+        src = Path("/tmp/podcast.mp4")
+        find_sources_mock.return_value = [src]
+
+        with patch("builtins.print") as print_mock:
+            main(["--dry-run", "."])
+
+        print_mock.assert_called_with(f"skipping (no video): {src}")
+
+    @patch("squish.ensure_ffmpeg_ready")
+    @patch("squish.skip_reason", return_value="already av1")
+    @patch("squish.find_sources")
+    def test_prints_already_av1_skip_for_mp4(
+        self,
+        find_sources_mock: MagicMock,
+        _skip_reason_mock: MagicMock,
+        _ensure_ffmpeg_ready_mock: MagicMock,
+    ) -> None:
+        src = Path("/tmp/movie.mp4")
+        find_sources_mock.return_value = [src]
+
+        with patch("builtins.print") as print_mock:
+            main(["--dry-run", "."])
+
+        print_mock.assert_called_with(f"skipping (already av1): {src}")
+
+
 class AudioBitrateTests(unittest.TestCase):
     def test_stereo(self) -> None:
         self.assertEqual(audio_bitrate_kbps(2), 80)
@@ -226,7 +262,8 @@ class SkipReasonTests(unittest.TestCase):
 
             self.assertEqual(skip_reason(src, dst, force=False), "exists")
 
-    def test_force_ignores_existing_output(self) -> None:
+    @patch("squish.probe_video_codec", return_value="hevc")
+    def test_force_ignores_existing_output(self, _mock_probe: object) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             src = root / "movie.mkv"
@@ -252,6 +289,42 @@ class SkipReasonTests(unittest.TestCase):
     def test_encodes_non_av1_sources(self, _mock_probe: object) -> None:
         src = Path("movie.mkv")
         dst = Path("movie.av1.mkv")
+        self.assertIsNone(skip_reason(src, dst, force=False))
+
+    @patch("squish.probe_video_codec", return_value=None)
+    def test_skips_audio_only_mp4(self, _mock_probe: object) -> None:
+        src = Path("podcast.mp4")
+        dst = Path("podcast.av1.mkv")
+        self.assertEqual(skip_reason(src, dst, force=False), "no video")
+
+    @patch("squish.probe_video_codec", return_value=None)
+    def test_force_still_skips_audio_only_mp4(self, _mock_probe: object) -> None:
+        src = Path("podcast.mp4")
+        dst = Path("podcast.av1.mkv")
+        self.assertEqual(skip_reason(src, dst, force=True), "no video")
+
+    @patch("squish.probe_video_codec", return_value="av1")
+    def test_skips_av1_mp4_sources(self, _mock_probe: object) -> None:
+        src = Path("movie.mp4")
+        dst = Path("movie.av1.mkv")
+        self.assertEqual(skip_reason(src, dst, force=False), "already av1")
+
+    @patch("squish.probe_video_codec", return_value="av1")
+    def test_force_reencodes_av1_mp4_sources(self, _mock_probe: object) -> None:
+        src = Path("movie.mp4")
+        dst = Path("movie.av1.mkv")
+        self.assertIsNone(skip_reason(src, dst, force=True))
+
+    @patch("squish.probe_video_codec", return_value="h264")
+    def test_encodes_h264_mp4_sources(self, _mock_probe: object) -> None:
+        src = Path("movie.mp4")
+        dst = Path("movie.av1.mkv")
+        self.assertIsNone(skip_reason(src, dst, force=False))
+
+    @patch("squish.probe_video_codec", return_value=None)
+    def test_does_not_skip_audio_only_non_mp4(self, _mock_probe: object) -> None:
+        src = Path("clip.avi")
+        dst = Path("clip.av1.mkv")
         self.assertIsNone(skip_reason(src, dst, force=False))
 
 
@@ -314,18 +387,33 @@ class ValidateOutputTests(unittest.TestCase):
 
 
 class FindSourcesTests(unittest.TestCase):
-    def test_finds_mkv_and_skips_av1_outputs(self) -> None:
+    def test_finds_allowlisted_containers_and_skips_outputs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "movie.mkv").touch()
+            (root / "film.mp4").touch()
+            (root / "clip.avi").touch()
+            (root / "old.wmv").touch()
+            (root / "video.MP4").touch()
             (root / "done.av1.mkv").touch()
+            (root / "notes.txt").touch()
+            (root / "poster.jpg").touch()
+            (root / "folder.mkv").mkdir()
             (root / "nested").mkdir(parents=True)
-            (root / "nested" / "clip.mkv").touch()
+            (root / "nested" / "show.mkv").touch()
 
             sources = find_sources(root)
 
             self.assertEqual(
-                sources, [root / "movie.mkv", root / "nested" / "clip.mkv"]
+                sources,
+                [
+                    root / "clip.avi",
+                    root / "film.mp4",
+                    root / "movie.mkv",
+                    root / "nested" / "show.mkv",
+                    root / "old.wmv",
+                    root / "video.MP4",
+                ],
             )
 
 

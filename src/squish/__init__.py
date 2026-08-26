@@ -1,4 +1,4 @@
-"""Batch-recompress MKV files to AV1 with ffmpeg."""
+"""Batch-recompress video files to AV1 with ffmpeg."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Final, Literal
 
 type FfmpegEncoder = Literal["libsvtav1", "libopus"]
-type SkipReason = Literal["exists", "already av1"]
+type SkipReason = Literal["exists", "already av1", "no video"]
 type OpusChannelLayout = Literal["5.1", "7.1"]
 type StaleStatisticsKey = Literal[
     "BPS", "DURATION", "NUMBER_OF_FRAMES", "NUMBER_OF_BYTES"
@@ -29,6 +29,29 @@ STALE_STATISTICS_KEYS: Final[frozenset[StaleStatisticsKey]] = frozenset(
 )
 DEFAULT_PRESET: Final[int] = 2
 DEFAULT_CRF: Final[int] = 30
+VIDEO_EXTENSIONS: Final[frozenset[str]] = frozenset(
+    {
+        ".3gp",
+        ".asf",
+        ".avi",
+        ".f4v",
+        ".flv",
+        ".m2ts",
+        ".m4v",
+        ".mkv",
+        ".mov",
+        ".mp4",
+        ".mpeg",
+        ".mpg",
+        ".mts",
+        ".mxf",
+        ".ogv",
+        ".ts",
+        ".vob",
+        ".webm",
+        ".wmv",
+    }
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -238,24 +261,27 @@ def skip_reason(src: Path, dst: Path, *, force: bool) -> SkipReason | None:
     """Return why *src* should be skipped, or ``None`` to encode it.
 
     Args:
-        src: Source MKV file.
+        src: Source video file.
         dst: Expected output path (``*.av1.mkv``).
         force: When ``True``, skip checks for existing output and AV1 source.
+            Audio-only ``.mp4`` files are still skipped.
 
     Returns:
         ``"exists"`` if *dst* already exists, ``"already av1"`` if *src* is
-        already AV1, or ``None`` if encoding should proceed. Probe failures
-        when checking the source codec return ``None`` so the encode can
-        surface the error.
+        already AV1, ``"no video"`` if *src* is an audio-only ``.mp4``, or
+        ``None`` if encoding should proceed. Probe failures when checking
+        the source codec return ``None`` so the encode can surface the error.
     """
-    if not force:
-        if dst.exists():
-            return "exists"
-        try:
-            if probe_video_codec(src) == "av1":
-                return "already av1"
-        except subprocess.CalledProcessError:
-            return None
+    if not force and dst.exists():
+        return "exists"
+    try:
+        codec = probe_video_codec(src)
+    except subprocess.CalledProcessError:
+        return None
+    if codec is None and src.suffix.lower() == ".mp4":
+        return "no video"
+    if not force and codec == "av1":
+        return "already av1"
     return None
 
 
@@ -369,7 +395,7 @@ def build_command(
     and metadata, and strips stale statistics tags from the source.
 
     Args:
-        src: Input MKV file.
+        src: Input video file.
         dst: Output path for the re-encoded file.
         preset: SVT-AV1 preset (lower is slower).
         crf: SVT-AV1 constant rate factor.
@@ -410,19 +436,22 @@ def build_command(
 
 
 def find_sources(root: Path) -> list[Path]:
-    """Recursively find MKV files to encode under *root*.
+    """Recursively find video files to encode under *root*.
 
-    Skips files whose names already end with ``.av1.mkv`` (existing outputs).
+    Collects common ffmpeg video containers and skips files whose names
+    already end with ``.av1.mkv`` (existing outputs).
 
     Args:
         root: Directory to search.
 
     Returns:
-        Sorted list of source ``*.mkv`` paths.
+        Sorted list of source video paths.
     """
     sources = []
     for path in root.rglob("*"):
-        if path.suffix.lower() == ".mkv" and not path.name.lower().endswith(
+        if not path.is_file():
+            continue
+        if path.suffix.lower() in VIDEO_EXTENSIONS and not path.name.lower().endswith(
             SKIP_SUFFIX
         ):
             sources.append(path)
@@ -493,7 +522,7 @@ def parse_args(argv: list[str] | None = None) -> SquishArgs:
 
 
 def main(argv: list[str] | None = None) -> None:
-    """Entry point: encode all eligible MKV files under the target directory.
+    """Entry point: encode all eligible video files under the target directory.
 
     Args:
         argv: Argument vector; defaults to ``sys.argv[1:]`` when ``None``.
@@ -515,7 +544,7 @@ def main(argv: list[str] | None = None) -> None:
             match reason:
                 case "exists":
                     print(f"skipping ({reason}): {dst}")
-                case "already av1":
+                case "already av1" | "no video":
                     print(f"skipping ({reason}): {src}")
             continue
         try:

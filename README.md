@@ -1,6 +1,6 @@
 # squish
 
-Batch-recompress MKV files to AV1, preserving chapters, metadata, subtitles, attachments, and data streams.
+Batch-recompress video files to AV1, preserving chapters, metadata, subtitles, attachments, and data streams.
 
 Replaces a basic ffmpeg one-liner with smarter defaults and safer batch behaviour.
 
@@ -27,16 +27,16 @@ squish --preset 6 /media/movies
 squish --force /path/to/videos
 ```
 
-`squish` walks the given directory recursively, finds `*.mkv` files (skipping existing `*.av1.mkv` outputs), and writes `movie.mkv` → `movie.av1.mkv`.
+`squish` walks the given directory recursively and encodes common ffmpeg video containers (`mkv`, `mp4`, `m4v`, `mov`, `avi`, `wmv`, `webm`, `ts`, and others), skipping existing `*.av1.mkv` outputs. Sources are written next to the original with the same stem: `movie.mkv` → `movie.av1.mkv`, `movie.mp4` → `movie.av1.mkv`.
 
-Existing outputs and sources already encoded as AV1 are skipped unless `--force` is passed. Encodes run one file at a time — SVT-AV1 already saturates available CPU cores.
+Existing outputs and sources already encoded as AV1 are skipped unless `--force` is passed. Audio-only `.mp4` files (for example podcasts) are skipped even with `--force`. Encodes run one file at a time — SVT-AV1 already saturates available CPU cores.
 
 `--dry-run` prints each ffmpeg command with POSIX shell quoting, so paths containing spaces or shell metacharacters can be copied and pasted directly.
 
 ## Defaults
 
 | Setting | Default | Notes |
-|---------|---------|-------|
+| --------- | --------- | ------- |
 | Video codec | `libsvtav1` | |
 | Preset | `2` | Lower is slower and usually more efficient at the same CRF |
 | CRF | `30` | |
