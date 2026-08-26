@@ -2,17 +2,20 @@
 
 ## Commands
 
+- Run the local verification sequence with `uv run ruff format --check .`, `uv run ruff check .`, `uv run ty check`, then `uv run python -m unittest discover -s tests`.
+- Apply automatic style fixes with `uv run ruff check --fix .` followed by `uv run ruff format .`.
 - Run all tests with `uv run python -m unittest discover -s tests`.
 - Run one test with `uv run python -m unittest tests.test_squish.BuildCommandTests.test_multi_track_bitrates_follow_stream_order`.
 - Do not use bare `uv run python -m unittest` or default discovery: both currently report zero tests.
 - Build both distribution formats with `uv build`.
 - Exercise the CLI without encoding via `uv run squish --dry-run <directory>`. This still requires `ffmpeg` and `ffprobe`, checks for `libsvtav1`/`libopus`, and probes each source file.
-- No lint, formatter, typecheck, or codegen command is configured.
 
 ## Structure
 
 - `src/squish/__init__.py` contains the entire application and the `squish:main` console entrypoint declared in `pyproject.toml`.
+- `src/squish/py.typed` must ship in distributions so mypy recognizes the package's inline annotations.
 - `tests/test_squish.py` uses stdlib `unittest`; there are no Python runtime or test dependencies.
+- Ruff and ty are locked development dependencies; their Python 3.12 settings and checked paths are defined in `pyproject.toml`.
 - Python 3.12 is the minimum supported version. The source intentionally uses Python 3.12 `type` alias statements.
 
 ## Encoding Invariants

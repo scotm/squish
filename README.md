@@ -31,6 +31,8 @@ squish --force /path/to/videos
 
 Existing outputs and sources already encoded as AV1 are skipped unless `--force` is passed. Encodes run one file at a time — SVT-AV1 already saturates available CPU cores.
 
+`--dry-run` prints each ffmpeg command with POSIX shell quoting, so paths containing spaces or shell metacharacters can be copied and pasted directly.
+
 ## Defaults
 
 | Setting | Default | Notes |
@@ -53,3 +55,38 @@ After each encode, the output is checked for a non-empty AV1 video stream and a 
 ## Exit status
 
 Exits `1` if any file failed to probe, encode, or validate; successful files are left on disk.
+
+## Development
+
+Install the project and its locked development tools:
+
+```bash
+uv sync --locked
+```
+
+Ruff handles formatting, import ordering, and linting. ty type-checks both `src` and `tests` against Python 3.12. Their configuration lives in `pyproject.toml`.
+
+Run the complete local verification sequence:
+
+```bash
+uv run ruff format --check .
+uv run ruff check .
+uv run ty check
+uv run python -m unittest discover -s tests
+uv build
+```
+
+Apply automatic formatting and safe lint fixes with:
+
+```bash
+uv run ruff check --fix .
+uv run ruff format .
+```
+
+Run a focused test by its dotted `unittest` name, for example:
+
+```bash
+uv run python -m unittest tests.test_squish.BuildCommandTests.test_multi_track_bitrates_follow_stream_order
+```
+
+Bare `python -m unittest` and default discovery currently find no tests; full discovery must use `-s tests`.
