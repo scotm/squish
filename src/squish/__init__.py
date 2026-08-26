@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shlex
 import shutil
 import subprocess
 import sys
@@ -421,7 +422,9 @@ def find_sources(root: Path) -> list[Path]:
     """
     sources = []
     for path in root.rglob("*"):
-        if path.suffix.lower() == ".mkv" and not path.name.lower().endswith(SKIP_SUFFIX):
+        if path.suffix.lower() == ".mkv" and not path.name.lower().endswith(
+            SKIP_SUFFIX
+        ):
             sources.append(path)
     return sorted(sources)
 
@@ -453,7 +456,9 @@ def squish_file(src: Path, dst: Path, cmd: list[str]) -> bool:
 
 def parse_args(argv: list[str] | None = None) -> SquishArgs:
     """Parse command-line arguments for the squish CLI."""
-    parser = argparse.ArgumentParser(prog="squish", description="Recompress videos to AV1.")
+    parser = argparse.ArgumentParser(
+        prog="squish", description="Recompress videos to AV1."
+    )
     parser.add_argument("directory", nargs="?", default=".", type=Path)
     parser.add_argument(
         "--preset",
@@ -522,7 +527,7 @@ def main(argv: list[str] | None = None) -> None:
             failures.append(src)
             continue
         if args.dry_run:
-            print(" ".join(cmd))
+            print(shlex.join(cmd))
             continue
         if not squish_file(src, dst, cmd):
             failures.append(src)

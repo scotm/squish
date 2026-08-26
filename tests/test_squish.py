@@ -1,10 +1,10 @@
+import json
+import shlex
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
-
-import json
-import subprocess
+from unittest.mock import MagicMock, patch
 
 from squish import (
     DEFAULT_CRF,
@@ -15,6 +15,7 @@ from squish import (
     ffmpeg_encoders,
     find_sources,
     is_stale_statistics_key,
+    main,
     missing_ffmpeg_encoders,
     parse_args,
     skip_reason,
@@ -73,6 +74,31 @@ class ParseArgsTests(unittest.TestCase):
         self.assertEqual(args.crf, DEFAULT_CRF)
 
 
+class DryRunTests(unittest.TestCase):
+    @patch("squish.ensure_ffmpeg_ready")
+    @patch("squish.skip_reason", return_value=None)
+    @patch("squish.find_sources")
+    @patch("squish.build_command")
+    def test_command_is_safe_to_paste_into_a_posix_shell(
+        self,
+        build_command_mock: MagicMock,
+        find_sources_mock: MagicMock,
+        _skip_reason_mock: MagicMock,
+        _ensure_ffmpeg_ready_mock: MagicMock,
+    ) -> None:
+        src = Path("/tmp/Austin Powers' Movie (1997).mkv")
+        dst = Path("/tmp/Austin Powers' Movie (1997).av1.mkv")
+        command = ["ffmpeg", "-n", "-i", str(src), "-map", "0", str(dst)]
+        find_sources_mock.return_value = [src]
+        build_command_mock.return_value = command
+
+        with patch("builtins.print") as print_mock:
+            main(["--dry-run", "."])
+
+        rendered = print_mock.call_args.args[0]
+        self.assertEqual(shlex.split(rendered), command)
+
+
 class AudioBitrateTests(unittest.TestCase):
     def test_stereo(self) -> None:
         self.assertEqual(audio_bitrate_kbps(2), 80)
@@ -98,7 +124,9 @@ class BuildCommandTests(unittest.TestCase):
         self.assertNotIn("-b:a:0", cmd)
 
     @patch("squish.probe_audio_channels", return_value=[2, 6])
-    def test_multi_track_bitrates_follow_stream_order(self, _mock_probe: object) -> None:
+    def test_multi_track_bitrates_follow_stream_order(
+        self, _mock_probe: object
+    ) -> None:
         cmd = build_command(Path("movie.mkv"), Path("movie.av1.mkv"), preset=6, crf=30)
         self.assertEqual(cmd[cmd.index("-b:a:0") + 1], "80k")
         self.assertEqual(cmd[cmd.index("-b:a:1") + 1], "168k")
@@ -130,10 +158,14 @@ class BuildCommandTests(unittest.TestCase):
         self.assertIn("168k", cmd)
 
     @patch("squish.probe_audio_channels", return_value=[2, 6])
-    def test_multitrack_surround_filter_is_per_stream(self, _mock_probe: object) -> None:
+    def test_multitrack_surround_filter_is_per_stream(
+        self, _mock_probe: object
+    ) -> None:
         cmd = build_command(Path("movie.mkv"), Path("movie.av1.mkv"), preset=6, crf=30)
         self.assertNotIn("-af", cmd)
-        self.assertEqual(cmd[cmd.index("-filter:a:1") + 1], "aformat=channel_layouts=5.1")
+        self.assertEqual(
+            cmd[cmd.index("-filter:a:1") + 1], "aformat=channel_layouts=5.1"
+        )
 
 
 class StaleMetadataTests(unittest.TestCase):
@@ -292,7 +324,9 @@ class FindSourcesTests(unittest.TestCase):
 
             sources = find_sources(root)
 
-            self.assertEqual(sources, [root / "movie.mkv", root / "nested" / "clip.mkv"])
+            self.assertEqual(
+                sources, [root / "movie.mkv", root / "nested" / "clip.mkv"]
+            )
 
 
 if __name__ == "__main__":
