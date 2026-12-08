@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, patch
 from squish import (
     DEFAULT_CRF,
     DEFAULT_PRESET,
+    ToolPaths,
     audio_bitrate_kbps,
     build_command,
     ensure_ffmpeg_ready,
@@ -18,6 +19,7 @@ from squish import (
     main,
     missing_ffmpeg_encoders,
     parse_args,
+    probe_video_codec,
     skip_reason,
     stale_metadata_strip_args,
     validate_output,
@@ -66,12 +68,55 @@ class FfmpegEncoderTests(unittest.TestCase):
             ensure_ffmpeg_ready()
         self.assertIn("missing required encoders: libsvtav1", str(ctx.exception))
 
+    def test_accepts_explicit_binary_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ffmpeg = Path(tmp) / "ffmpeg"
+            ffprobe = Path(tmp) / "ffprobe"
+            ffmpeg.touch()
+            ffprobe.touch()
+            ffmpeg.chmod(0o755)
+            ffprobe.chmod(0o755)
+            with patch("squish.missing_ffmpeg_encoders", return_value=[]):
+                tools = ensure_ffmpeg_ready(str(ffmpeg), str(ffprobe))
+            self.assertEqual(tools.ffmpeg, str(ffmpeg.resolve()))
+            self.assertEqual(tools.ffprobe, str(ffprobe.resolve()))
+
+    def test_rejects_missing_explicit_path(self) -> None:
+        with self.assertRaises(SystemExit) as ctx:
+            ensure_ffmpeg_ready("/no/such/ffmpeg", "/no/such/ffprobe")
+        self.assertIn("ffmpeg and ffprobe must be installed", str(ctx.exception))
+
 
 class ParseArgsTests(unittest.TestCase):
     def test_default_preset_and_crf(self) -> None:
         args = parse_args([])
         self.assertEqual(args.preset, DEFAULT_PRESET)
         self.assertEqual(args.crf, DEFAULT_CRF)
+        self.assertEqual(args.ffmpeg, "ffmpeg")
+        self.assertEqual(args.ffprobe, "ffprobe")
+
+    def test_custom_binary_paths(self) -> None:
+        args = parse_args(
+            [
+                "--ffmpeg",
+                "/opt/jellyfin-ffmpeg/ffmpeg",
+                "--ffprobe",
+                "/opt/jellyfin-ffmpeg/ffprobe",
+                ".",
+            ]
+        )
+        self.assertEqual(args.ffmpeg, "/opt/jellyfin-ffmpeg/ffmpeg")
+        self.assertEqual(args.ffprobe, "/opt/jellyfin-ffmpeg/ffprobe")
+
+
+class ProbePathTests(unittest.TestCase):
+    @patch("squish.subprocess.run")
+    def test_probe_uses_configured_ffprobe(self, run: MagicMock) -> None:
+        run.return_value = subprocess.CompletedProcess(
+            [], 0, stdout=json.dumps({"streams": [{"codec_name": "h264"}]}), stderr=""
+        )
+        probe_video_codec(Path("movie.mkv"), ffprobe="/opt/jellyfin-ffmpeg/ffprobe")
+        self.assertEqual(run.call_args.args[0][0], "/opt/jellyfin-ffmpeg/ffprobe")
 
 
 class DryRunTests(unittest.TestCase):
@@ -133,6 +178,53 @@ class SkipPrintTests(unittest.TestCase):
             main(["--dry-run", "."])
 
         print_mock.assert_called_with(f"skipping (already av1): {src}")
+
+
+class ToolPathWiringTests(unittest.TestCase):
+    @patch("squish.squish_file", return_value=True)
+    @patch("squish.build_command", return_value=["ffmpeg"])
+    @patch("squish.skip_reason", return_value=None)
+    @patch("squish.find_sources")
+    @patch(
+        "squish.ensure_ffmpeg_ready",
+        return_value=ToolPaths(
+            ffmpeg="/opt/jellyfin-ffmpeg/ffmpeg",
+            ffprobe="/opt/jellyfin-ffmpeg/ffprobe",
+        ),
+    )
+    def test_main_passes_tools_everywhere(
+        self,
+        ensure_mock: MagicMock,
+        find_mock: MagicMock,
+        skip_mock: MagicMock,
+        build_mock: MagicMock,
+        squish_mock: MagicMock,
+    ) -> None:
+        find_mock.return_value = [Path("/tmp/movie.mkv")]
+        main(
+            [
+                "--ffmpeg",
+                "/opt/jellyfin-ffmpeg/ffmpeg",
+                "--ffprobe",
+                "/opt/jellyfin-ffmpeg/ffprobe",
+                ".",
+            ]
+        )
+        ensure_mock.assert_called_once_with(
+            "/opt/jellyfin-ffmpeg/ffmpeg", "/opt/jellyfin-ffmpeg/ffprobe"
+        )
+        self.assertEqual(
+            skip_mock.call_args.kwargs["ffprobe"], "/opt/jellyfin-ffmpeg/ffprobe"
+        )
+        self.assertEqual(
+            build_mock.call_args.kwargs["ffmpeg"], "/opt/jellyfin-ffmpeg/ffmpeg"
+        )
+        self.assertEqual(
+            build_mock.call_args.kwargs["ffprobe"], "/opt/jellyfin-ffmpeg/ffprobe"
+        )
+        self.assertEqual(
+            squish_mock.call_args.kwargs["ffprobe"], "/opt/jellyfin-ffmpeg/ffprobe"
+        )
 
 
 class AudioBitrateTests(unittest.TestCase):
@@ -201,6 +293,21 @@ class BuildCommandTests(unittest.TestCase):
         self.assertNotIn("-af", cmd)
         self.assertEqual(
             cmd[cmd.index("-filter:a:1") + 1], "aformat=channel_layouts=5.1"
+        )
+
+    @patch("squish.probe_audio_channels", return_value=[2])
+    def test_uses_configured_binary_paths(self, probe: MagicMock) -> None:
+        cmd = build_command(
+            Path("movie.mkv"),
+            Path("movie.av1.mkv"),
+            preset=6,
+            crf=30,
+            ffmpeg="/opt/jellyfin-ffmpeg/ffmpeg",
+            ffprobe="/opt/jellyfin-ffmpeg/ffprobe",
+        )
+        self.assertEqual(cmd[0], "/opt/jellyfin-ffmpeg/ffmpeg")
+        probe.assert_called_once_with(
+            Path("movie.mkv"), ffprobe="/opt/jellyfin-ffmpeg/ffprobe"
         )
 
 

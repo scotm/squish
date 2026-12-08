@@ -8,7 +8,7 @@
 - Run one test with `uv run python -m unittest tests.test_squish.BuildCommandTests.test_multi_track_bitrates_follow_stream_order`.
 - Do not use bare `uv run python -m unittest` or default discovery: both currently report zero tests.
 - Build both distribution formats with `uv build`.
-- Exercise the CLI without encoding via `uv run squish --dry-run <directory>`. This still requires `ffmpeg` and `ffprobe`, checks for `libsvtav1`/`libopus`, and probes each source file.
+- Exercise the CLI without encoding via `uv run squish --dry-run <directory>`. This still requires `ffmpeg` and `ffprobe` (or `--ffmpeg`/`--ffprobe` paths), checks for `libsvtav1`/`libopus`, and probes each source file.
 
 ## Structure
 

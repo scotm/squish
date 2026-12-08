@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shlex
 import shutil
 import subprocess
@@ -61,6 +62,16 @@ class SquishArgs:
     crf: int
     force: bool
     dry_run: bool
+    ffmpeg: str
+    ffprobe: str
+
+
+@dataclass(frozen=True, slots=True)
+class ToolPaths:
+    """Resolved ffmpeg and ffprobe executables."""
+
+    ffmpeg: str
+    ffprobe: str
 
 
 def ffmpeg_encoders(ffmpeg: str) -> set[str]:
@@ -104,17 +115,42 @@ def missing_ffmpeg_encoders(
     return [name for name in required if name not in ffmpeg_encoders(ffmpeg)]
 
 
-def ensure_ffmpeg_ready() -> None:
+def resolve_executable(value: str) -> str | None:
+    """Resolve *value* to an executable path, or ``None`` when it is missing.
+
+    A bare name such as ``ffmpeg`` is looked up on ``PATH``. A value containing
+    a path separator (absolute or relative) is checked directly and must be an
+    executable file.
+    """
+    path = Path(value).expanduser()
+    if path.is_absolute() or os.sep in value:
+        if path.is_file() and os.access(path, os.X_OK):
+            return str(path.resolve())
+        return None
+    return shutil.which(value)
+
+
+def ensure_ffmpeg_ready(ffmpeg: str = "ffmpeg", ffprobe: str = "ffprobe") -> ToolPaths:
     """Verify ffmpeg/ffprobe exist and expose the encoders squish needs.
+
+    Args:
+        ffmpeg: ffmpeg executable name or path.
+        ffprobe: ffprobe executable name or path.
+
+    Returns:
+        Resolved paths for both binaries.
 
     Exits with a message on stderr if binaries or encoders are missing.
     """
-    ffmpeg = shutil.which("ffmpeg")
-    if not ffmpeg or not shutil.which("ffprobe"):
-        sys.exit("ffmpeg and ffprobe must be installed")
+    ffmpeg_path = resolve_executable(ffmpeg)
+    ffprobe_path = resolve_executable(ffprobe)
+    if not ffmpeg_path or not ffprobe_path:
+        sys.exit(
+            "ffmpeg and ffprobe must be installed (or passed with --ffmpeg/--ffprobe)"
+        )
 
     try:
-        missing = missing_ffmpeg_encoders(ffmpeg)
+        missing = missing_ffmpeg_encoders(ffmpeg_path)
     except subprocess.CalledProcessError:
         sys.exit("failed to query ffmpeg encoders")
 
@@ -122,15 +158,19 @@ def ensure_ffmpeg_ready() -> None:
         names = ", ".join(missing)
         sys.exit(
             f"ffmpeg is missing required encoders: {names}\n"
-            "Install an ffmpeg build with libsvtav1 and libopus enabled."
+            f"Checked: {ffmpeg_path}\n"
+            "Use --ffmpeg to point at a build with libsvtav1 and libopus enabled."
         )
 
+    return ToolPaths(ffmpeg=ffmpeg_path, ffprobe=ffprobe_path)
 
-def probe_audio_channels(path: Path) -> list[int]:
+
+def probe_audio_channels(path: Path, *, ffprobe: str = "ffprobe") -> list[int]:
     """Return the channel count for each audio stream in *path*.
 
     Args:
         path: Media file to probe.
+        ffprobe: ffprobe executable name or path.
 
     Returns:
         Channel counts in stream order; defaults to ``2`` when ffprobe omits
@@ -141,7 +181,7 @@ def probe_audio_channels(path: Path) -> list[int]:
     """
     result = subprocess.run(
         [
-            "ffprobe",
+            ffprobe,
             "-v",
             "error",
             "-select_streams",
@@ -160,11 +200,12 @@ def probe_audio_channels(path: Path) -> list[int]:
     return [s.get("channels", 2) for s in streams]
 
 
-def probe_video_codec(path: Path) -> str | None:
+def probe_video_codec(path: Path, *, ffprobe: str = "ffprobe") -> str | None:
     """Return the codec name of the first video stream in *path*.
 
     Args:
         path: Media file to probe.
+        ffprobe: ffprobe executable name or path.
 
     Returns:
         Codec name (e.g. ``av1``, ``hevc``), or ``None`` if no video stream
@@ -175,7 +216,7 @@ def probe_video_codec(path: Path) -> str | None:
     """
     result = subprocess.run(
         [
-            "ffprobe",
+            ffprobe,
             "-v",
             "error",
             "-select_streams",
@@ -196,11 +237,12 @@ def probe_video_codec(path: Path) -> str | None:
     return streams[0].get("codec_name")
 
 
-def probe_duration(path: Path) -> float | None:
+def probe_duration(path: Path, *, ffprobe: str = "ffprobe") -> float | None:
     """Return the container duration of *path* in seconds.
 
     Args:
         path: Media file to probe.
+        ffprobe: ffprobe executable name or path.
 
     Returns:
         Duration in seconds, or ``None`` when ffprobe does not report one.
@@ -210,7 +252,7 @@ def probe_duration(path: Path) -> float | None:
     """
     result = subprocess.run(
         [
-            "ffprobe",
+            ffprobe,
             "-v",
             "error",
             "-show_entries",
@@ -229,7 +271,13 @@ def probe_duration(path: Path) -> float | None:
     return float(duration)
 
 
-def validate_output(src: Path, dst: Path, *, duration_tolerance: float = 2.0) -> bool:
+def validate_output(
+    src: Path,
+    dst: Path,
+    *,
+    duration_tolerance: float = 2.0,
+    ffprobe: str = "ffprobe",
+) -> bool:
     """Check that an encoded output looks usable.
 
     Args:
@@ -237,6 +285,7 @@ def validate_output(src: Path, dst: Path, *, duration_tolerance: float = 2.0) ->
         dst: Encoded output file to validate.
         duration_tolerance: Maximum allowed absolute duration difference in
             seconds between *src* and *dst*.
+        ffprobe: ffprobe executable name or path.
 
     Returns:
         ``True`` when *dst* is a non-empty AV1 file whose duration matches
@@ -245,10 +294,10 @@ def validate_output(src: Path, dst: Path, *, duration_tolerance: float = 2.0) ->
     if not dst.is_file() or dst.stat().st_size == 0:
         return False
     try:
-        if probe_video_codec(dst) != "av1":
+        if probe_video_codec(dst, ffprobe=ffprobe) != "av1":
             return False
-        src_duration = probe_duration(src)
-        dst_duration = probe_duration(dst)
+        src_duration = probe_duration(src, ffprobe=ffprobe)
+        dst_duration = probe_duration(dst, ffprobe=ffprobe)
         if src_duration is not None and dst_duration is not None:
             if abs(src_duration - dst_duration) > duration_tolerance:
                 return False
@@ -257,7 +306,9 @@ def validate_output(src: Path, dst: Path, *, duration_tolerance: float = 2.0) ->
     return True
 
 
-def skip_reason(src: Path, dst: Path, *, force: bool) -> SkipReason | None:
+def skip_reason(
+    src: Path, dst: Path, *, force: bool, ffprobe: str = "ffprobe"
+) -> SkipReason | None:
     """Return why *src* should be skipped, or ``None`` to encode it.
 
     Args:
@@ -265,6 +316,7 @@ def skip_reason(src: Path, dst: Path, *, force: bool) -> SkipReason | None:
         dst: Expected output path (``*.av1.mkv``).
         force: When ``True``, skip checks for existing output and AV1 source.
             Audio-only ``.mp4`` files are still skipped.
+        ffprobe: ffprobe executable name or path.
 
     Returns:
         ``"exists"`` if *dst* already exists, ``"already av1"`` if *src* is
@@ -275,7 +327,7 @@ def skip_reason(src: Path, dst: Path, *, force: bool) -> SkipReason | None:
     if not force and dst.exists():
         return "exists"
     try:
-        codec = probe_video_codec(src)
+        codec = probe_video_codec(src, ffprobe=ffprobe)
     except subprocess.CalledProcessError:
         return None
     if codec is None and src.suffix.lower() == ".mp4":
@@ -337,7 +389,7 @@ def is_stale_statistics_key(key: str) -> bool:
     return key.startswith("_STATISTICS_")
 
 
-def stale_metadata_strip_args(src: Path) -> list[str]:
+def stale_metadata_strip_args(src: Path, *, ffprobe: str = "ffprobe") -> list[str]:
     """Build ffmpeg ``-metadata`` arguments that clear stale statistics tags.
 
     mkvmerge statistics tags describe the original streams and become incorrect
@@ -345,6 +397,7 @@ def stale_metadata_strip_args(src: Path) -> list[str]:
 
     Args:
         src: Source file to inspect with ffprobe.
+        ffprobe: ffprobe executable name or path.
 
     Returns:
         Flat list of ``-metadata`` / ``-metadata:s:N`` argument pairs.
@@ -354,7 +407,7 @@ def stale_metadata_strip_args(src: Path) -> list[str]:
     """
     result = subprocess.run(
         [
-            "ffprobe",
+            ffprobe,
             "-v",
             "error",
             "-show_entries",
@@ -387,7 +440,14 @@ def stale_metadata_strip_args(src: Path) -> list[str]:
 
 
 def build_command(
-    src: Path, dst: Path, *, preset: int, crf: int, overwrite: bool = False
+    src: Path,
+    dst: Path,
+    *,
+    preset: int,
+    crf: int,
+    overwrite: bool = False,
+    ffmpeg: str = "ffmpeg",
+    ffprobe: str = "ffprobe",
 ) -> list[str]:
     """Assemble the ffmpeg command to re-encode *src* to AV1/Opus at *dst*.
 
@@ -400,6 +460,8 @@ def build_command(
         preset: SVT-AV1 preset (lower is slower).
         crf: SVT-AV1 constant rate factor.
         overwrite: When ``True``, pass ``-y`` instead of ``-n``.
+        ffmpeg: ffmpeg executable name or path.
+        ffprobe: ffprobe executable name or path.
 
     Returns:
         Complete ffmpeg argument list.
@@ -409,7 +471,7 @@ def build_command(
             fails.
     """
     cmd = [
-        "ffmpeg",
+        ffmpeg,
         "-y" if overwrite else "-n",
         "-i",
         str(src),
@@ -428,9 +490,9 @@ def build_command(
         "-c:a",
         "libopus",
     ]
-    channels_list = probe_audio_channels(src)
+    channels_list = probe_audio_channels(src, ffprobe=ffprobe)
     append_audio_encoding_options(cmd, channels_list)
-    cmd += stale_metadata_strip_args(src)
+    cmd += stale_metadata_strip_args(src, ffprobe=ffprobe)
     cmd += ["-c:s", "copy", "-c:t", "copy", "-c:d", "copy", str(dst)]
     return cmd
 
@@ -458,13 +520,16 @@ def find_sources(root: Path) -> list[Path]:
     return sorted(sources)
 
 
-def squish_file(src: Path, dst: Path, cmd: list[str]) -> bool:
+def squish_file(
+    src: Path, dst: Path, cmd: list[str], *, ffprobe: str = "ffprobe"
+) -> bool:
     """Run ffmpeg for *src* and validate the resulting *dst*.
 
     Args:
         src: Source file (for logging and validation).
         dst: Expected output path.
         cmd: ffmpeg command from :func:`build_command`.
+        ffprobe: ffprobe executable name or path.
 
     Returns:
         ``True`` on successful encode and validation; ``False`` otherwise.
@@ -476,7 +541,7 @@ def squish_file(src: Path, dst: Path, cmd: list[str]) -> bool:
         print(f"FAILED ({result.returncode}): {src}", file=sys.stderr)
         dst.unlink(missing_ok=True)
         return False
-    if not validate_output(src, dst):
+    if not validate_output(src, dst, ffprobe=ffprobe):
         print(f"FAILED (validation): {src}", file=sys.stderr)
         dst.unlink(missing_ok=True)
         return False
@@ -511,6 +576,18 @@ def parse_args(argv: list[str] | None = None) -> SquishArgs:
         action="store_true",
         help="Print the ffmpeg commands instead of running them",
     )
+    parser.add_argument(
+        "--ffmpeg",
+        default="ffmpeg",
+        metavar="PATH",
+        help="ffmpeg executable to use (default: ffmpeg on PATH)",
+    )
+    parser.add_argument(
+        "--ffprobe",
+        default="ffprobe",
+        metavar="PATH",
+        help="ffprobe executable to use (default: ffprobe on PATH)",
+    )
     namespace = parser.parse_args(argv)
     return SquishArgs(
         directory=namespace.directory,
@@ -518,6 +595,8 @@ def parse_args(argv: list[str] | None = None) -> SquishArgs:
         crf=namespace.crf,
         force=namespace.force,
         dry_run=namespace.dry_run,
+        ffmpeg=namespace.ffmpeg,
+        ffprobe=namespace.ffprobe,
     )
 
 
@@ -532,14 +611,14 @@ def main(argv: list[str] | None = None) -> None:
             validate.
     """
     args = parse_args(argv)
-    ensure_ffmpeg_ready()
+    tools = ensure_ffmpeg_ready(args.ffmpeg, args.ffprobe)
     root = args.directory.resolve()
     sources = find_sources(root)
 
     failures = []
     for src in sources:
         dst = src.with_name(src.stem + ".av1.mkv")
-        reason = skip_reason(src, dst, force=args.force)
+        reason = skip_reason(src, dst, force=args.force, ffprobe=tools.ffprobe)
         if reason:
             match reason:
                 case "exists":
@@ -549,7 +628,13 @@ def main(argv: list[str] | None = None) -> None:
             continue
         try:
             cmd = build_command(
-                src, dst, preset=args.preset, crf=args.crf, overwrite=args.force
+                src,
+                dst,
+                preset=args.preset,
+                crf=args.crf,
+                overwrite=args.force,
+                ffmpeg=tools.ffmpeg,
+                ffprobe=tools.ffprobe,
             )
         except subprocess.CalledProcessError:
             print(f"FAILED (probe): {src}", file=sys.stderr)
@@ -558,7 +643,7 @@ def main(argv: list[str] | None = None) -> None:
         if args.dry_run:
             print(shlex.join(cmd))
             continue
-        if not squish_file(src, dst, cmd):
+        if not squish_file(src, dst, cmd, ffprobe=tools.ffprobe):
             failures.append(src)
 
     if failures:

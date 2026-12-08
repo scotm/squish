@@ -7,9 +7,13 @@ Replaces a basic ffmpeg one-liner with smarter defaults and safer batch behaviou
 ## Requirements
 
 - Python 3.12+
-- `ffmpeg` and `ffprobe` on `PATH`, with `libsvtav1` and `libopus` enabled
+- `ffmpeg` and `ffprobe` on `PATH`, with `libsvtav1` and `libopus` enabled,
+  or their paths passed with `--ffmpeg` / `--ffprobe`
 
-`squish` checks for both encoders at startup and exits early if either is missing.
+`squish` checks the configured ffmpeg for both encoders at startup and exits
+early if either is missing. This matters on systems whose distro ffmpeg lacks
+SVT-AV1; point squish at a build that has it, such as Jellyfin's bundled
+`/opt/jellyfin-ffmpeg/ffmpeg`.
 
 ## Install
 
@@ -25,6 +29,11 @@ squish /path/to/videos
 squish --dry-run .
 squish --preset 6 /media/movies
 squish --force /path/to/videos
+
+# Use a specific ffmpeg/ffprobe build (e.g. Jellyfin's, which has libsvtav1)
+squish --ffmpeg /opt/jellyfin-ffmpeg/ffmpeg \
+       --ffprobe /opt/jellyfin-ffmpeg/ffprobe \
+       /srv/media/Movies
 ```
 
 `squish` walks the given directory recursively and encodes common ffmpeg video containers (`mkv`, `mp4`, `m4v`, `mov`, `avi`, `wmv`, `webm`, `ts`, and others), skipping existing `*.av1.mkv` outputs. Sources are written next to the original with the same stem: `movie.mkv` → `movie.av1.mkv`, `movie.mp4` → `movie.av1.mkv`.
