@@ -288,11 +288,15 @@ class BuildCommandTests(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("-b:a:1") + 1], "168k")
 
     @patch("squish.probe_audio_channels", return_value=[2, 6])
-    def test_copies_non_av_streams(self, _mock_probe: object) -> None:
+    def test_copies_subtitles_and_attachments_but_drops_data(
+        self, _mock_probe: object
+    ) -> None:
         cmd = build_command(Path("movie.mkv"), Path("movie.av1.mkv"), preset=6, crf=30)
         self.assertEqual(cmd[cmd.index("-c:s") + 1], "copy")
         self.assertEqual(cmd[cmd.index("-c:t") + 1], "copy")
-        self.assertEqual(cmd[cmd.index("-c:d") + 1], "copy")
+        self.assertNotIn("-c:d", cmd)
+        maps = [cmd[index + 1] for index, arg in enumerate(cmd) if arg == "-map"]
+        self.assertEqual(maps, ["0", "-0:d"])
 
     @patch("squish.probe_audio_channels", return_value=[2])
     def test_overwrite_uses_y_flag(self, _mock_probe: object) -> None:

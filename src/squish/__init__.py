@@ -497,8 +497,10 @@ def build_command(
 ) -> list[str]:
     """Assemble the ffmpeg command to re-encode *src* to AV1/Opus at *dst*.
 
-    Maps all streams, copies subtitles/attachments/data, preserves chapters
-    and metadata, and strips stale statistics tags from the source.
+    Maps all streams except data streams, copies subtitles and attachments,
+    preserves chapters and metadata, and strips stale statistics tags from the
+    source. Matroska cannot carry arbitrary data streams (for example MP4
+    ``bin_data``/``text``), so they are dropped rather than copied.
 
     Args:
         src: Input video file.
@@ -523,6 +525,8 @@ def build_command(
         str(src),
         "-map",
         "0",
+        "-map",
+        "-0:d",
         "-map_chapters",
         "0",
         "-map_metadata",
@@ -539,7 +543,7 @@ def build_command(
     channels_list = probe_audio_channels(src, ffprobe=ffprobe)
     append_audio_encoding_options(cmd, channels_list)
     cmd += stale_metadata_strip_args(src, ffprobe=ffprobe)
-    cmd += ["-c:s", "copy", "-c:t", "copy", "-c:d", "copy", str(dst)]
+    cmd += ["-c:s", "copy", "-c:t", "copy", str(dst)]
     return cmd
 
 

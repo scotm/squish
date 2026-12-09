@@ -80,7 +80,10 @@ Surround audio is normalized to standard `5.1`/`7.1` layouts before Opus encodin
 
 mkvmerge statistics tags copied from the source (`BPS`, `DURATION`, `NUMBER_OF_FRAMES`, `NUMBER_OF_BYTES`, and related `_STATISTICS_*` fields) are stripped from the output, since they describe the original streams rather than the re-encoded file. Useful tags such as language and title are preserved.
 
-Subtitles, attachments, chapters, metadata, and data streams are copied without re-encoding.
+Subtitles, attachments, chapters, and metadata are copied without re-encoding.
+Matroska cannot carry arbitrary data streams (for example an MP4 `bin_data` or
+`text` track), so those are dropped instead of copied; the output muxer would
+otherwise reject the file.
 
 After each encode, the output is checked for a non-empty AV1 video stream and a duration within 2 seconds of the source. Invalid outputs are deleted.
 

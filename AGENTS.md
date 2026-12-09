@@ -20,7 +20,7 @@
 
 ## Encoding Invariants
 
-- Preserve `-map 0`, chapter/metadata mapping, and stream-copy options for subtitles, attachments, and data when changing ffmpeg command construction.
+- Preserve `-map 0`, chapter/metadata mapping, and stream-copy options for subtitles and attachments when changing ffmpeg command construction. Matroska cannot carry arbitrary data streams (e.g. MP4 `bin_data`/`text`), so `-map -0:d` removes them; do not add `-c:d copy`.
 - Audio options must remain indexed in source stream order. Stereo uses 80 kbps; surround uses `max(96, channels * 28)` kbps and is normalized to standard 5.1/7.1 layouts for Opus.
 - Keep useful source metadata, but strip stale mkvmerge statistics fields describing the pre-encode streams.
 - Normal runs skip existing outputs and AV1 sources. `--force` deliberately bypasses both checks and changes ffmpeg from `-n` to `-y`.
