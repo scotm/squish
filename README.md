@@ -34,7 +34,30 @@ squish --force /path/to/videos
 squish --ffmpeg /opt/jellyfin-ffmpeg/ffmpeg \
        --ffprobe /opt/jellyfin-ffmpeg/ffprobe \
        /srv/media/Movies
+
+# Only replace legacy H.264 and MPEG-4 sources
+squish --codec h264,mpeg4 /srv/media/Movies
 ```
+
+## Codec filter
+
+By default every non-AV1 source is encoded. `--codec` restricts the run to
+matching source codecs; it is repeatable and also accepts a comma-separated
+list:
+
+```bash
+squish --codec h264 --codec mpeg4 /srv/media/Movies
+squish --codec h264,mpeg4 /srv/media/Movies
+```
+
+Values are ffprobe codec names (`h264`, `mpeg4`, `mpeg2video`, `hevc`, `vc1`,
+`wmv3`, …). A few common aliases are normalized: `avc`/`x264` → `h264`,
+`h265`/`x265` → `hevc`, `xvid`/`divx` → `mpeg4`, `mpeg2` → `mpeg2video`,
+`vc-1` → `vc1`.
+
+The filter is independent of `--force`: `--force` re-encodes selected files
+even when an output exists or the source is already AV1, but it does not widen
+the codec selection.
 
 `squish` walks the given directory recursively and encodes common ffmpeg video containers (`mkv`, `mp4`, `m4v`, `mov`, `avi`, `wmv`, `webm`, `ts`, and others), skipping existing `*.av1.mkv` outputs. Sources are written next to the original with the same stem: `movie.mkv` → `movie.av1.mkv`, `movie.mp4` → `movie.av1.mkv`.
 

@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Final, Literal
 
 type FfmpegEncoder = Literal["libsvtav1", "libopus"]
-type SkipReason = Literal["exists", "already av1", "no video"]
+type SkipReason = Literal["exists", "already av1", "no video", "codec"]
 type OpusChannelLayout = Literal["5.1", "7.1"]
 type StaleStatisticsKey = Literal[
     "BPS", "DURATION", "NUMBER_OF_FRAMES", "NUMBER_OF_BYTES"
@@ -53,6 +53,40 @@ VIDEO_EXTENSIONS: Final[frozenset[str]] = frozenset(
         ".wmv",
     }
 )
+CODEC_ALIASES: Final[dict[str, str]] = {
+    "avc": "h264",
+    "h.264": "h264",
+    "x264": "h264",
+    "h.265": "hevc",
+    "h265": "hevc",
+    "x265": "hevc",
+    "mpeg-4": "mpeg4",
+    "xvid": "mpeg4",
+    "divx": "mpeg4",
+    "mpeg-2": "mpeg2video",
+    "mpeg2": "mpeg2video",
+    "vc-1": "vc1",
+}
+
+
+def normalize_codec(value: str) -> str:
+    """Normalize a user-supplied codec name to ffprobe's name for it."""
+    name = value.strip().lower()
+    return CODEC_ALIASES.get(name, name)
+
+
+def parse_codecs(values: list[str]) -> frozenset[str]:
+    """Parse repeatable and comma-separated ``--codec`` values.
+
+    Returns an empty set when no filter was requested, which means "every
+    non-AV1 source".
+    """
+    return frozenset(
+        normalize_codec(part)
+        for value in values
+        for part in value.split(",")
+        if part.strip()
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +98,7 @@ class SquishArgs:
     dry_run: bool
     ffmpeg: str
     ffprobe: str
+    codecs: frozenset[str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -307,7 +342,12 @@ def validate_output(
 
 
 def skip_reason(
-    src: Path, dst: Path, *, force: bool, ffprobe: str = "ffprobe"
+    src: Path,
+    dst: Path,
+    *,
+    force: bool,
+    ffprobe: str = "ffprobe",
+    codecs: frozenset[str] = frozenset(),
 ) -> SkipReason | None:
     """Return why *src* should be skipped, or ``None`` to encode it.
 
@@ -315,14 +355,18 @@ def skip_reason(
         src: Source video file.
         dst: Expected output path (``*.av1.mkv``).
         force: When ``True``, skip checks for existing output and AV1 source.
-            Audio-only ``.mp4`` files are still skipped.
+            Audio-only ``.mp4`` files are still skipped. The codec filter is
+            always applied.
         ffprobe: ffprobe executable name or path.
+        codecs: Source codecs to process. An empty set means every non-AV1
+            source.
 
     Returns:
         ``"exists"`` if *dst* already exists, ``"already av1"`` if *src* is
-        already AV1, ``"no video"`` if *src* is an audio-only ``.mp4``, or
-        ``None`` if encoding should proceed. Probe failures when checking
-        the source codec return ``None`` so the encode can surface the error.
+        already AV1, ``"no video"`` if *src* is an audio-only ``.mp4``,
+        ``"codec"`` if *src* is not in the requested codec set, or ``None``
+        if encoding should proceed. Probe failures when checking the source
+        codec return ``None`` so the encode can surface the error.
     """
     if not force and dst.exists():
         return "exists"
@@ -332,6 +376,8 @@ def skip_reason(
         return None
     if codec is None and src.suffix.lower() == ".mp4":
         return "no video"
+    if codecs and codec not in codecs:
+        return "codec"
     if not force and codec == "av1":
         return "already av1"
     return None
@@ -567,6 +613,17 @@ def parse_args(argv: list[str] | None = None) -> SquishArgs:
         help=f"SVT-AV1 CRF (default {DEFAULT_CRF})",
     )
     parser.add_argument(
+        "--codec",
+        action="append",
+        default=[],
+        metavar="CODEC",
+        help=(
+            "Only process sources with this video codec (repeatable or "
+            "comma-separated), e.g. --codec h264 --codec mpeg4. "
+            "Default: every non-AV1 source"
+        ),
+    )
+    parser.add_argument(
         "--force",
         action="store_true",
         help="Re-encode even when the output file already exists",
@@ -597,6 +654,7 @@ def parse_args(argv: list[str] | None = None) -> SquishArgs:
         dry_run=namespace.dry_run,
         ffmpeg=namespace.ffmpeg,
         ffprobe=namespace.ffprobe,
+        codecs=parse_codecs(namespace.codec),
     )
 
 
@@ -618,11 +676,19 @@ def main(argv: list[str] | None = None) -> None:
     failures = []
     for src in sources:
         dst = src.with_name(src.stem + ".av1.mkv")
-        reason = skip_reason(src, dst, force=args.force, ffprobe=tools.ffprobe)
+        reason = skip_reason(
+            src,
+            dst,
+            force=args.force,
+            ffprobe=tools.ffprobe,
+            codecs=args.codecs,
+        )
         if reason:
             match reason:
                 case "exists":
                     print(f"skipping ({reason}): {dst}")
+                case "codec":
+                    print(f"skipping (codec not selected): {src}")
                 case "already av1" | "no video":
                     print(f"skipping ({reason}): {src}")
             continue

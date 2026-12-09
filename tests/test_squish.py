@@ -108,6 +108,14 @@ class ParseArgsTests(unittest.TestCase):
         self.assertEqual(args.ffmpeg, "/opt/jellyfin-ffmpeg/ffmpeg")
         self.assertEqual(args.ffprobe, "/opt/jellyfin-ffmpeg/ffprobe")
 
+    def test_codec_filter_is_repeatable(self) -> None:
+        args = parse_args(["--codec", "h264", "--codec", "mpeg4", "."])
+        self.assertEqual(args.codecs, frozenset({"h264", "mpeg4"}))
+
+    def test_codec_filter_accepts_comma_separated_aliases(self) -> None:
+        args = parse_args(["--codec", "H.264,xvid,mpeg2", "."])
+        self.assertEqual(args.codecs, frozenset({"h264", "mpeg4", "mpeg2video"}))
+
 
 class ProbePathTests(unittest.TestCase):
     @patch("squish.subprocess.run")
@@ -179,6 +187,23 @@ class SkipPrintTests(unittest.TestCase):
 
         print_mock.assert_called_with(f"skipping (already av1): {src}")
 
+    @patch("squish.ensure_ffmpeg_ready")
+    @patch("squish.skip_reason", return_value="codec")
+    @patch("squish.find_sources")
+    def test_prints_codec_skip(
+        self,
+        find_sources_mock: MagicMock,
+        _skip_reason_mock: MagicMock,
+        _ensure_ffmpeg_ready_mock: MagicMock,
+    ) -> None:
+        src = Path("/tmp/movie.mkv")
+        find_sources_mock.return_value = [src]
+
+        with patch("builtins.print") as print_mock:
+            main(["--dry-run", "."])
+
+        print_mock.assert_called_with(f"skipping (codec not selected): {src}")
+
 
 class ToolPathWiringTests(unittest.TestCase):
     @patch("squish.squish_file", return_value=True)
@@ -207,6 +232,8 @@ class ToolPathWiringTests(unittest.TestCase):
                 "/opt/jellyfin-ffmpeg/ffmpeg",
                 "--ffprobe",
                 "/opt/jellyfin-ffmpeg/ffprobe",
+                "--codec",
+                "h264",
                 ".",
             ]
         )
@@ -216,6 +243,7 @@ class ToolPathWiringTests(unittest.TestCase):
         self.assertEqual(
             skip_mock.call_args.kwargs["ffprobe"], "/opt/jellyfin-ffmpeg/ffprobe"
         )
+        self.assertEqual(skip_mock.call_args.kwargs["codecs"], frozenset({"h264"}))
         self.assertEqual(
             build_mock.call_args.kwargs["ffmpeg"], "/opt/jellyfin-ffmpeg/ffmpeg"
         )
@@ -433,6 +461,36 @@ class SkipReasonTests(unittest.TestCase):
         src = Path("clip.avi")
         dst = Path("clip.av1.mkv")
         self.assertIsNone(skip_reason(src, dst, force=False))
+
+    @patch("squish.probe_video_codec", return_value="h264")
+    def test_codec_filter_selects_matching_source(self, _mock_probe: object) -> None:
+        src = Path("movie.mkv")
+        dst = Path("movie.av1.mkv")
+        self.assertIsNone(
+            skip_reason(src, dst, force=False, codecs=frozenset({"h264"}))
+        )
+
+    @patch("squish.probe_video_codec", return_value="hevc")
+    def test_codec_filter_skips_other_sources(self, _mock_probe: object) -> None:
+        src = Path("movie.mkv")
+        dst = Path("movie.av1.mkv")
+        self.assertEqual(
+            skip_reason(src, dst, force=False, codecs=frozenset({"h264"})), "codec"
+        )
+
+    @patch("squish.probe_video_codec", return_value="hevc")
+    def test_force_does_not_bypass_codec_filter(self, _mock_probe: object) -> None:
+        src = Path("movie.mkv")
+        dst = Path("movie.av1.mkv")
+        self.assertEqual(
+            skip_reason(src, dst, force=True, codecs=frozenset({"h264"})), "codec"
+        )
+
+    @patch("squish.probe_video_codec", return_value="av1")
+    def test_force_encodes_selected_av1_source(self, _mock_probe: object) -> None:
+        src = Path("movie.mkv")
+        dst = Path("movie.av1.mkv")
+        self.assertIsNone(skip_reason(src, dst, force=True, codecs=frozenset({"av1"})))
 
 
 class ValidateOutputTests(unittest.TestCase):
